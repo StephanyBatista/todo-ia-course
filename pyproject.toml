@@ -1,0 +1,29 @@
+[project]
+name = "todo-ia-course"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "alembic>=1.16,<2",
+    "fastapi>=0.165,<1",
+    "psycopg[binary]>=3.2.10,<4",
+    "pydantic>=2.12,<3",
+    "sqlalchemy>=2.0.44,<3",
+    "uvicorn>=0.38,<1",
+]
+
+[dependency-groups]
+dev = [
+    "faker>=40.63.0",
+    "httpx2>=2,<3",
+    "pytest>=9,<10",
+    "pytest-cov>=7,<8",
+    "testcontainers>=4.15,<5",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]

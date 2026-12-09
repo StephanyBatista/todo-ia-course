@@ -1,0 +1,259 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+
+from src.adapters.http.app import create_app
+
+
+def test_crud_endpoints(client: TestClient) -> None:
+    empty = client.get("/tasks")
+    assert empty.status_code == 200
+    assert empty.json() == []
+
+    created = client.post("/tasks", json={"title": "  Comprar pão  "})
+    assert created.status_code == 201
+    task = created.json()
+    assert task == {
+        "id": str(UUID(task["id"])), "title": "Comprar pão", "completed": False, "steps": []
+    }
+    path = created.headers["location"]
+    assert path == f"/tasks/{task['id']}"
+
+    listed = client.get("/tasks")
+    assert listed.status_code == 200
+    assert listed.json() == [task]
+
+    fetched = client.get(path)
+    assert fetched.status_code == 200
+    assert fetched.json() == task
+
+    updated = client.patch(path, json={"completed": True})
+    assert updated.status_code == 200
+    task["completed"] = True
+    assert updated.json() == task
+    assert client.get(path).json() == task
+
+    deleted = client.delete(path)
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert client.get(path).status_code == 404
+    assert client.get("/tasks").json() == []
+
+
+def test_task_and_step_titles_with_nul_survive_create_and_rename(client: TestClient) -> None:
+    task_title, step_title = "Café\x00🥐", "Escolher\x00pão"
+    created = client.post("/tasks", json={"title": task_title, "steps": [{"title": step_title}]})
+    assert created.status_code == 201
+    task = created.json()
+    path = created.headers["location"]
+    assert task["title"] == task_title
+    assert task["steps"][0]["title"] == step_title
+    fetched = client.get(path)
+    assert fetched.status_code == 200
+    assert fetched.json() == task
+
+    new_title = "\x00" + "選" * 199
+    renamed = client.patch(path, json={"title": new_title})
+    assert renamed.status_code == 200
+    task["title"] = new_title
+    assert renamed.json() == task
+    fetched = client.get(path)
+    assert fetched.status_code == 200
+    assert fetched.json() == task
+
+
+def test_environment_can_configure_postgresql(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TODO_DATABASE_URL", database_url)
+    with TestClient(create_app()) as client:
+        response = client.post("/tasks", json={"title": "Ler"})
+        assert response.status_code == 201
+        assert client.get("/tasks").json() == [response.json()]
+
+
+def test_openapi_describes_optional_but_non_null_patch_fields(client: TestClient) -> None:
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    schema = response.json()["components"]["schemas"]["TaskUpdate"]
+    assert schema["minProperties"] == 1
+    assert schema.get("required", []) == []
+    assert schema["properties"]["title"]["type"] == "string"
+    assert schema["properties"]["completed"]["type"] == "boolean"
+
+
+def test_changes_survive_app_restart(database_url: str) -> None:
+    with TestClient(create_app(database_url)) as client:
+        created = client.post("/tasks", json={"title": "Antes"})
+        assert created.status_code == 201
+        path = created.headers["location"]
+        updated = client.patch(path, json={"title": "Depois", "completed": True})
+        assert updated.status_code == 200
+
+    with TestClient(create_app(database_url)) as client:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.json() == {
+            "id": created.json()["id"], "title": "Depois", "completed": True, "steps": []
+        }
+
+
+def test_step_completion_and_reopening_are_persisted(database_url: str) -> None:
+    with TestClient(create_app(database_url)) as client:
+        created = client.post(
+            "/tasks", json={"title": "Ler", "steps": [{"title": "  Escolher  "}, {"title": "Ler"}]}
+        )
+        assert created.status_code == 201
+        task = created.json()
+        path = created.headers["location"]
+        first, second = task["steps"]
+        assert task["completed"] is False
+        assert first == {"id": str(UUID(first["id"])), "title": "Escolher", "completed": False}
+        assert second == {"id": str(UUID(second["id"])), "title": "Ler", "completed": False}
+        assert first["id"] != second["id"]
+        assert client.get("/tasks").json() == [task]
+
+        first_path, second_path = (f"{path}/steps/{step['id']}" for step in (first, second))
+        partial = client.patch(second_path, json={"completed": True})
+        assert partial.status_code == 200
+        second["completed"] = True
+        assert partial.json() == task
+        assert client.get(path).json() == task
+
+        finished = client.patch(first_path, json={"completed": True})
+        assert finished.status_code == 200
+        first["completed"] = task["completed"] = True
+        assert finished.json() == task
+
+    with TestClient(create_app(database_url)) as client:
+        assert client.get(path).json() == task
+        reopened = client.patch(second_path, json={"completed": False})
+        assert reopened.status_code == 200
+        second["completed"] = task["completed"] = False
+        assert reopened.json() == task
+        assert client.get(path).json() == task
+
+
+def test_simultaneous_updates_to_different_steps_are_not_lost(client: TestClient) -> None:
+    created = client.post(
+        "/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}, {"title": "Ler"}]}
+    )
+    path = created.headers["location"]
+    step_ids = [step["id"] for step in created.json()["steps"]]
+    barrier = Barrier(len(step_ids), timeout=5)
+
+    def complete(step_id: str) -> int:
+        barrier.wait()
+        return client.patch(f"{path}/steps/{step_id}", json={"completed": True}).status_code
+
+    with ThreadPoolExecutor(max_workers=len(step_ids)) as executor:
+        assert list(executor.map(complete, step_ids)) == [200, 200]
+
+    task = client.get(path).json()
+    assert task["completed"] is True
+    assert all(step["completed"] for step in task["steps"])
+
+
+def test_task_with_steps_rejects_manual_completion_but_can_be_renamed(client: TestClient) -> None:
+    created = client.post("/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]})
+    path = created.headers["location"]
+
+    conflict = client.patch(path, json={"title": "Não salvar", "completed": True})
+    assert conflict.status_code == 409
+    assert client.get(path).json() == created.json()
+
+    renamed = client.patch(path, json={"title": "Reler"})
+    assert renamed.status_code == 200
+    assert renamed.json() == {**created.json(), "title": "Reler"}
+
+
+def test_step_update_returns_404_if_task_or_its_step_does_not_exist(client: TestClient) -> None:
+    created = client.post("/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]})
+    other = client.post("/tasks", json={"title": "Outra", "steps": [{"title": "Preparar"}]})
+    task_path = created.headers["location"]
+    missing_task, missing_step = uuid4(), uuid4()
+    foreign_step = other.json()["steps"][0]["id"]
+    attempts = [
+        (f"/tasks/{missing_task}/steps/{foreign_step}", str(missing_task)),
+        (f"{task_path}/steps/{missing_step}", str(missing_step)),
+        (f"{task_path}/steps/{foreign_step}", foreign_step),
+    ]
+    for path, missing_id in attempts:
+        response = client.patch(path, json={"completed": True})
+        assert response.status_code == 404
+        assert missing_id in response.json()["detail"]
+    assert client.get(task_path).json() == created.json()
+    assert client.get(other.headers["location"]).json() == other.json()
+
+
+def test_deleting_task_also_deletes_its_steps(client: TestClient, database_engine: Engine) -> None:
+    created = client.post("/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]})
+    other = client.post("/tasks", json={"title": "Outra", "steps": [{"title": "Preparar"}]})
+
+    assert client.delete(created.headers["location"]).status_code == 204
+    assert client.get(other.headers["location"]).json() == other.json()
+    with database_engine.connect() as connection:
+        task_ids = connection.exec_driver_sql("SELECT task_id FROM task_steps").scalars().all()
+    assert task_ids == [UUID(other.json()["id"])]
+
+
+@pytest.mark.parametrize("method", ["GET", "PATCH", "DELETE"])
+def test_missing_task_returns_404(client: TestClient, method: str) -> None:
+    missing_id = uuid4()
+    payload = {"completed": True} if method == "PATCH" else None
+    response = client.request(method, f"/tasks/{missing_id}", json=payload)
+
+    assert response.status_code == 404
+    assert str(missing_id) in response.json()["detail"]
+
+
+def test_invalid_uuid_returns_422(client: TestClient) -> None:
+    assert client.get("/tasks/not-a-uuid").status_code == 422
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"title": " "},
+        {"title": "x" * 201},
+        {"title": None},
+        {"title": "Ler", "id": "extra"},
+        {"title": "Ler", "steps": None},
+        {"title": "Ler", "steps": ["Escolher"]},
+        {"title": "Ler", "steps": [{"title": " "}]},
+        {"title": "Ler", "steps": [{"title": "x" * 201}]},
+        {"title": "Ler", "steps": [{"title": "Escolher", "completed": True}]},
+    ],
+)
+def test_create_rejects_invalid_payload(client: TestClient, payload: dict[str, object]) -> None:
+    assert client.post("/tasks", json=payload).status_code == 422
+    assert client.get("/tasks").json() == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"title": None}, {"title": " "}, {"completed": None}, {"completed": "true"}, {"unknown": 1}],
+)
+def test_update_rejects_invalid_payload(client: TestClient, payload: dict[str, object]) -> None:
+    created = client.post("/tasks", json={"title": "Ler"})
+    path = created.headers["location"]
+
+    assert client.patch(path, json=payload).status_code == 422
+    assert client.get(path).json() == created.json()
+
+
+@pytest.mark.parametrize(
+    "payload", [{}, {"completed": None}, {"completed": "true"}, {"completed": True, "title": "Outro"}]
+)
+def test_step_update_rejects_invalid_payload(client: TestClient, payload: dict[str, object]) -> None:
+    created = client.post("/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]})
+    path = created.headers["location"]
+    step_id = created.json()["steps"][0]["id"]
+
+    assert client.patch(f"{path}/steps/{step_id}", json=payload).status_code == 422
+    assert client.get(path).json() == created.json()
