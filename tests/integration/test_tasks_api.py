@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import UUID, uuid4
@@ -67,33 +68,50 @@ def test_task_and_step_titles_with_nul_survive_create_and_rename(client: TestCli
 
 
 def test_environment_can_configure_postgresql(
-    database_url: str, monkeypatch: pytest.MonkeyPatch
+    database_url: str,
+    jwt_secret: str,
+    account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TODO_DATABASE_URL", database_url)
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(jwt_secret=jwt_secret)) as client:
+        _, headers = account_factory(client, "environment@example.com")
+        client.headers.update(headers)
         response = client.post("/tasks", json={"title": "Ler"})
         assert response.status_code == 201
         assert client.get("/tasks").json() == [response.json()]
 
 
-def test_changes_survive_app_restart(database_url: str) -> None:
-    with TestClient(create_app(database_url)) as client:
+def test_changes_survive_app_restart(
+    database_url: str,
+    jwt_secret: str,
+    account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
+) -> None:
+    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+        _, headers = account_factory(client, "restart@example.com")
+        client.headers.update(headers)
         created = client.post("/tasks", json={"title": "Antes"})
         assert created.status_code == 201
         path = created.headers["location"]
         updated = client.patch(path, json={"title": "Depois", "completed": True})
         assert updated.status_code == 200
 
-    with TestClient(create_app(database_url)) as client:
-        response = client.get(path)
+    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+        response = client.get(path, headers=headers)
         assert response.status_code == 200
         assert response.json() == {
             "id": created.json()["id"], "title": "Depois", "completed": True, "steps": []
         }
 
 
-def test_step_completion_and_reopening_are_persisted(database_url: str) -> None:
-    with TestClient(create_app(database_url)) as client:
+def test_step_completion_and_reopening_are_persisted(
+    database_url: str,
+    jwt_secret: str,
+    account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
+) -> None:
+    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+        _, headers = account_factory(client, "steps@example.com")
+        client.headers.update(headers)
         created = client.post(
             "/tasks", json={"title": "Ler", "steps": [{"title": "  Escolher  "}, {"title": "Ler"}]}
         )
@@ -119,7 +137,8 @@ def test_step_completion_and_reopening_are_persisted(database_url: str) -> None:
         first["completed"] = task["completed"] = True
         assert finished.json() == task
 
-    with TestClient(create_app(database_url)) as client:
+    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+        client.headers.update(headers)
         assert client.get(path).json() == task
         reopened = client.patch(second_path, json={"completed": False})
         assert reopened.status_code == 200
