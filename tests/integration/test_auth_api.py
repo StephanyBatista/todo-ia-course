@@ -55,6 +55,33 @@ def test_login_normalizes_email_and_returns_a_signed_bearer_token_without_cachin
     assert claims["sub"] == created.json()["id"]
 
 
+def test_register_keeps_distinct_idna_domains_and_rejects_an_alias(anonymous_client: TestClient) -> None:
+    international = anonymous_client.post(
+        "/users", json={"email": "Pessoa@FAẞ.DE", "password": PASSWORD}
+    )
+    ascii_domain = anonymous_client.post(
+        "/users", json={"email": "pessoa@fass.de", "password": PASSWORD}
+    )
+    assert [international.status_code, ascii_domain.status_code] == [201, 201]
+    assert international.json()["email"] == "pessoa@faß.de"
+    assert ascii_domain.json()["email"] == "pessoa@fass.de"
+    assert international.json()["id"] != ascii_domain.json()["id"]
+
+    alias = anonymous_client.post("/users", json={"email": "pessoa@xn--fa-hia.de", "password": PASSWORD})
+    assert alias.status_code == 409
+
+
+def test_login_accepts_the_returned_email_with_a_long_idna_label(anonymous_client: TestClient) -> None:
+    email = f"Pessoa@{'ß' * 32}.de"
+    registered = anonymous_client.post("/users", json={"email": email, "password": PASSWORD})
+    assert registered.status_code == 201
+
+    login = anonymous_client.post(
+        "/login", json={"email": registered.json()["email"], "password": PASSWORD}
+    )
+    assert login.status_code == 200
+
+
 def test_login_rejects_wrong_password_and_missing_account_identically(anonymous_client: TestClient) -> None:
     created = anonymous_client.post("/users", json={"email": EMAIL, "password": PASSWORD})
     assert created.status_code == 201

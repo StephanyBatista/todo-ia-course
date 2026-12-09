@@ -3,15 +3,29 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.adapters.http.auth_schemas import LoginRequest, LoginResponse, UserCreate, UserResponse
 from src.adapters.http.dependencies import get_session
 from src.adapters.persistence.user_repository import SqlAlchemyUserRepository
 from src.services.auth_service import AuthService, DuplicateEmailError, InvalidCredentialsError
+
+
+def _invalid_credentials_payload() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid credentials payload."
+    )
+
+
+class _CredentialRequest(Request):
+    async def json(self) -> Any:
+        # Keep failures reading the body outside the JSON decoding error handler.
+        await self.body()
+        try:
+            return await super().json()
+        except (ValueError, RecursionError):
+            raise _invalid_credentials_payload() from None
 
 
 class CredentialRoute(APIRoute):
@@ -20,20 +34,9 @@ class CredentialRoute(APIRoute):
 
         async def handle_credentials(request: Request) -> Response:
             try:
-                return await handle_request(request)
+                return await handle_request(_CredentialRequest(request.scope, request.receive))
             except RequestValidationError:
-                pass
-            except StarletteHTTPException as error:
-                # FastAPI wraps a JSON body decoding failure in an HTTP 400.
-                if error.status_code != status.HTTP_400_BAD_REQUEST or not isinstance(
-                    error.__cause__, UnicodeDecodeError
-                ):
-                    raise
-
-            return JSONResponse(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                content={"detail": "Invalid credentials payload."},
-            )
+                raise _invalid_credentials_payload() from None
 
         return handle_credentials
 

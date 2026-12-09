@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from unicodedata import normalize
 from uuid import UUID
 
 from email_validator import EmailNotValidError, validate_email
@@ -14,7 +15,9 @@ class _Credentials(BaseModel):
     @classmethod
     def normalize_email(cls, email: str) -> str:
         try:
-            return validate_email(email.strip(), check_deliverability=False).normalized.casefold()
+            address = validate_email(email.strip(), check_deliverability=False)
+            local_part = normalize("NFC", address.local_part.casefold())
+            return validate_email(f"{local_part}@{address.domain}", check_deliverability=False).normalized
         except EmailNotValidError:
             raise ValueError("Invalid email address.") from None
 
