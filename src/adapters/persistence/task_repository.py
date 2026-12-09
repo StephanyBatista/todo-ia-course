@@ -1,21 +1,21 @@
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, delete, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
+from src.adapters.persistence.models import Base
 from src.adapters.persistence.utf8_title import Utf8Title
 from src.domain.step import Step
 from src.domain.task import Task
-
-
-class Base(DeclarativeBase):
-    pass
 
 
 class TaskRow(Base):
     __tablename__ = "tasks"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", name="fk_tasks_owner_id_users"), index=True
+    )
     title: Mapped[str] = mapped_column(Utf8Title)
     completed: Mapped[bool]
     steps: Mapped[list["StepRow"]] = relationship(lazy="joined", order_by="StepRow.position")

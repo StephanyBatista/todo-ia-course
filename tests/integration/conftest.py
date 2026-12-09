@@ -21,6 +21,11 @@ def database_url() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
+def jwt_secret() -> str:
+    return "12ab" * 16
+
+
+@pytest.fixture(scope="session")
 def alembic_config(database_url: str) -> Config:
     config = Config(Path(__file__).resolve().parents[2] / "alembic.ini")
     config.attributes["database_url"] = database_url
@@ -39,13 +44,18 @@ def database_engine(database_url: str, alembic_config: Config) -> Iterator[Engin
 
 
 @pytest.fixture(autouse=True)
-def clean_task_tables(database_engine: Engine) -> Iterator[None]:
+def clean_tables(database_engine: Engine) -> Iterator[None]:
     yield
     with database_engine.begin() as connection:
-        connection.exec_driver_sql("TRUNCATE TABLE task_steps, tasks")
+        connection.exec_driver_sql("TRUNCATE TABLE task_steps, tasks, users")
 
 
 @pytest.fixture
-def client(database_url: str, clean_task_tables: None) -> Iterator[TestClient]:
-    with TestClient(create_app(database_url)) as test_client:
+def anonymous_client(database_url: str, jwt_secret: str) -> Iterator[TestClient]:
+    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def client(anonymous_client: TestClient) -> TestClient:
+    return anonymous_client

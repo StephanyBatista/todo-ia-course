@@ -9,6 +9,7 @@ from src.adapters.persistence.database import resolve_postgresql_url
 
 
 POSTGRESQL_URL = "postgresql://todo:example%40%3A%25%2F@unused.invalid/todo"
+TEST_JWT_SECRET = "12ab" * 16
 
 
 @pytest.mark.parametrize(
@@ -35,8 +36,15 @@ def test_resolve_postgresql_url_defaults_to_psycopg_and_preserves_encoded_passwo
 
 def test_create_app_requires_a_database_url_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TODO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TODO_JWT_SECRET", raising=False)
     app = create_app()
     with pytest.raises(ValueError, match="TODO_DATABASE_URL is required"), TestClient(app):
+        pass
+
+
+def test_create_app_requires_a_jwt_secret_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TODO_JWT_SECRET", raising=False)
+    with pytest.raises(ValueError, match="TODO_JWT_SECRET"), TestClient(create_app(POSTGRESQL_URL)):
         pass
 
 
@@ -47,11 +55,20 @@ def test_create_app_configures_postgresql_at_startup_without_connecting(
     connect = Mock(side_effect=AssertionError("App startup must not connect to the database."))
     monkeypatch.setattr(psycopg, "connect", connect)
     monkeypatch.setenv("TODO_DATABASE_URL", "invalid-before-startup")
+    monkeypatch.setenv("TODO_JWT_SECRET", "invalid-before-startup")
     app = create_app(database_url=database_url)
     if database_url is None:
         monkeypatch.setenv("TODO_DATABASE_URL", POSTGRESQL_URL)
+    monkeypatch.setenv("TODO_JWT_SECRET", TEST_JWT_SECRET)
 
-    with TestClient(app) as client:
-        assert client.get("/openapi.json").status_code == 200
+    with TestClient(app):
+        pass
 
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_create_app_does_not_publish_documentation(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TODO_JWT_SECRET", TEST_JWT_SECRET)
+    with TestClient(create_app(POSTGRESQL_URL)) as client:
+        assert client.get(path).status_code == 404

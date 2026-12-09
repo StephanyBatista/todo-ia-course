@@ -76,16 +76,6 @@ def test_environment_can_configure_postgresql(
         assert client.get("/tasks").json() == [response.json()]
 
 
-def test_openapi_describes_optional_but_non_null_patch_fields(client: TestClient) -> None:
-    response = client.get("/openapi.json")
-    assert response.status_code == 200
-    schema = response.json()["components"]["schemas"]["TaskUpdate"]
-    assert schema["minProperties"] == 1
-    assert schema.get("required", []) == []
-    assert schema["properties"]["title"]["type"] == "string"
-    assert schema["properties"]["completed"]["type"] == "boolean"
-
-
 def test_changes_survive_app_restart(database_url: str) -> None:
     with TestClient(create_app(database_url)) as client:
         created = client.post("/tasks", json={"title": "Antes"})
