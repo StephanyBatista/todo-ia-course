@@ -5,7 +5,9 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, event, text
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.engine.interfaces import DBAPICursor
 from sqlalchemy.orm import Session
 
 from src.adapters.persistence.task_repository import SqlAlchemyTaskRepository
@@ -29,6 +31,48 @@ def test_repository_cannot_read_lock_update_or_delete_another_owners_task(
         assert other_repository.update(task.update_step(task.steps[0].id, completed=True)) is False
         assert other_repository.delete(task.id) is False
         assert owner_repository.get(task.id) == task
+
+
+@pytest.mark.parametrize(
+    ("step_changes", "expected_step_writes"),
+    [((), 0), (((0, False), (1, True), (2, True)), 3)],
+    ids=["rename", "mixed-completion"],
+)
+def test_update_batches_step_writes_without_rewriting_unchanged_steps(
+    database_engine: Engine,
+    owner_id: UUID,
+    step_changes: tuple[tuple[int, bool], ...],
+    expected_step_writes: int,
+) -> None:
+    with database_engine.connect() as connection, Session(connection) as session:
+        repository = SqlAlchemyTaskRepository(session, owner_id=owner_id)
+        service = TaskService(repository)
+        task = service.create(title="Ler", step_titles=["Escolher", "Abrir", "Ler", "Revisar", "Guardar"])
+        service.update_step(task.id, task.steps[0].id, completed=True)
+        locked_task = repository.get_for_update(task.id)
+        assert locked_task is not None
+        updated_task = locked_task.update(title="Reler")
+        for index, completed in step_changes:
+            updated_task = updated_task.update_step(task.steps[index].id, completed=completed)
+
+        update_rowcounts: list[int] = []
+
+        @event.listens_for(connection, "after_cursor_execute")
+        def record_updates(
+            _connection: Connection,
+            cursor: DBAPICursor,
+            _statement: str,
+            _parameters: object,
+            context: ExecutionContext,
+            _executemany: bool,
+        ) -> None:
+            if context.isupdate:
+                update_rowcounts.append(cursor.rowcount)
+
+        assert repository.update(updated_task)
+        assert repository.get(task.id) == updated_task
+        assert sum(update_rowcounts) == 1 + expected_step_writes  # includes the task row
+        assert len(update_rowcounts) <= 3  # task plus at most one batch per completion state
 
 
 def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(

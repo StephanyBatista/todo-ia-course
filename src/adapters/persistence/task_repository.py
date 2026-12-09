@@ -1,6 +1,7 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, delete, select, update
+from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, any_, delete, literal, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from src.adapters.persistence.models import Base
@@ -98,11 +99,19 @@ class SqlAlchemyTaskRepository:
         if result.rowcount != 1:
             return False
 
+        step_ids_by_completion: dict[bool, list[UUID]] = {}
         for step in task.steps:
+            step_ids_by_completion.setdefault(step.completed, []).append(step.id)
+        for completed, step_ids in step_ids_by_completion.items():
+            # Bind the IDs as one parameter even for tasks with many steps.
             self.session.execute(
                 update(StepRow)
-                .where(StepRow.task_id == task.id, StepRow.id == step.id)
-                .values(completed=step.completed)
+                .where(
+                    StepRow.task_id == task.id,
+                    StepRow.id == any_(literal(step_ids, type_=ARRAY(Uuid))),
+                    StepRow.completed != completed,
+                )
+                .values(completed=completed)
             )
         self.session.commit()
         return True
