@@ -20,7 +20,12 @@ def resolve_jwt_secret(value: str | None = None) -> bytes:
         value = os.environ.get("TODO_JWT_SECRET")
     if value is None or re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
         raise ValueError("TODO_JWT_SECRET must be set to 64 hexadecimal characters.")
-    return bytes.fromhex(value)
+    secret = bytes.fromhex(value)
+    try:
+        jwt.get_algorithm_by_name(_ALGORITHM).prepare_key(secret)
+    except jwt.InvalidKeyError:
+        raise ValueError("TODO_JWT_SECRET is not a valid HS256 key.") from None
+    return secret
 
 
 class JwtTokenCodec:
@@ -55,7 +60,9 @@ class JwtTokenCodec:
             raise InvalidTokenError("Invalid token.") from None
 
         issued_at, expires_at = claims["iat"], claims["exp"]
-        if type(issued_at) is not int or type(expires_at) is not int or expires_at <= issued_at:
+        if type(issued_at) is not int or type(expires_at) is not int:
+            raise InvalidTokenError("Invalid token.")
+        if not 0 < expires_at - issued_at <= _LIFETIME_SECONDS:
             raise InvalidTokenError("Invalid token.")
         try:
             return UUID(claims["sub"])

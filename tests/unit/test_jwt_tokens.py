@@ -27,6 +27,27 @@ def test_jwt_round_trip_and_lifetime() -> None:
 
 
 @pytest.mark.parametrize(
+    ("lifetime", "accepted"),
+    [(1800, True), (1801, False)],
+    ids=["at-limit", "above-limit"],
+)
+def test_jwt_enforces_maximum_lifetime(lifetime: int, accepted: bool) -> None:
+    secret = bytes.fromhex(TEST_SECRET)
+    codec = JwtTokenCodec(secret)
+    now = int(time())
+    issued_at = now - 1740
+    claims = valid_claims(now)
+    claims.update(iat=issued_at, exp=issued_at + lifetime)
+    token = jwt.encode(claims, secret, algorithm="HS256")
+
+    if accepted:
+        assert codec.subject(token) == TEST_USER_ID
+    else:
+        with pytest.raises(InvalidTokenError):
+            codec.subject(token)
+
+
+@pytest.mark.parametrize(
     "claim",
     ["sub", "iat", "exp", "iss", "aud"],
     ids=["missing-sub", "missing-iat", "missing-exp", "missing-iss", "missing-aud"],
@@ -129,6 +150,15 @@ def test_jwt_secret_format_and_environment(monkeypatch: pytest.MonkeyPatch) -> N
     assert resolve_jwt_secret(explicit_secret) == bytes.fromhex(explicit_secret)
     with pytest.raises(ValueError, match="TODO_JWT_SECRET"):
         resolve_jwt_secret("")
+
+
+def test_jwt_secret_rejects_hexadecimal_key_incompatible_with_hs256() -> None:
+    incompatible_secret = b"ssh-ed25519".ljust(32, b"!").hex()
+
+    with pytest.raises(ValueError, match="TODO_JWT_SECRET") as error:
+        resolve_jwt_secret(incompatible_secret)
+
+    assert incompatible_secret not in str(error.value)
 
 
 @pytest.mark.parametrize(
