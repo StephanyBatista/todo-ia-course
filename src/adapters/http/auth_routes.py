@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.adapters.http.auth_schemas import LoginRequest, LoginResponse, UserCreate, UserResponse
 from src.adapters.http.dependencies import get_session
@@ -21,10 +22,18 @@ class CredentialRoute(APIRoute):
             try:
                 return await handle_request(request)
             except RequestValidationError:
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    content={"detail": "Invalid credentials payload."},
-                )
+                pass
+            except StarletteHTTPException as error:
+                # FastAPI wraps a JSON body decoding failure in an HTTP 400.
+                if error.status_code != status.HTTP_400_BAD_REQUEST or not isinstance(
+                    error.__cause__, UnicodeDecodeError
+                ):
+                    raise
+
+            return JSONResponse(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                content={"detail": "Invalid credentials payload."},
+            )
 
         return handle_credentials
 

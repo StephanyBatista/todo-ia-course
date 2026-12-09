@@ -125,12 +125,18 @@ def test_invalid_credentials_are_rejected_without_reflecting_input(
 
 
 @pytest.mark.parametrize("path", ["/users", "/login"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        f'{{"password":"{PASSWORD}",'.encode(),
+        f'{{"email":"{EMAIL}","password":"{PASSWORD}'.encode() + b'\xff"}',
+    ],
+    ids=["truncated", "invalid-utf8"],
+)
 def test_malformed_credentials_json_is_rejected_without_reflecting_input(
-    anonymous_client: TestClient, path: str
+    anonymous_client: TestClient, path: str, content: bytes
 ) -> None:
-    response = anonymous_client.post(
-        path, content=f'{{"password":"{PASSWORD}",', headers={"Content-Type": "application/json"}
-    )
+    response = anonymous_client.post(path, content=content, headers={"Content-Type": "application/json"})
     assert response.status_code == 422
     assert PASSWORD not in response.text
     assert response.json() == INVALID_PAYLOAD
