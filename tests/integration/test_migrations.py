@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from io import StringIO
 from uuid import uuid4
 
 import pytest
@@ -6,8 +7,9 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, text
-from sqlalchemy.exc import DataError
+from psycopg.errors import RaiseException
+from sqlalchemy import Engine, inspect, text
+from sqlalchemy.exc import DBAPIError, DataError
 
 from src.adapters.persistence.database import create_postgresql_engine
 
@@ -47,6 +49,7 @@ def test_alembic_upgrade_head_is_repeatable_for_empty_database(
     database_engine: Engine, alembic_config: Config
 ) -> None:
     head = ScriptDirectory.from_config(alembic_config).get_current_head()
+    assert head == "0003"
     command.upgrade(alembic_config, "head")
     command.check(alembic_config)
 
@@ -54,6 +57,7 @@ def test_alembic_upgrade_head_is_repeatable_for_empty_database(
         assert MigrationContext.configure(connection).get_current_revision() == head
         assert connection.exec_driver_sql("SELECT count(*) FROM tasks").scalar_one() == 0
         assert connection.exec_driver_sql("SELECT count(*) FROM task_steps").scalar_one() == 0
+        assert connection.exec_driver_sql("SELECT count(*) FROM users").scalar_one() == 0
 
 
 def test_alembic_0002_preserves_existing_titles_on_upgrade_and_downgrade(
@@ -91,3 +95,119 @@ def test_alembic_0002_rolls_back_downgrade_when_step_title_contains_nul(
         assert MigrationContext.configure(connection).get_current_revision() == "0002"
         assert connection.exec_driver_sql("SELECT title FROM tasks").scalar_one() == task_title
         assert connection.exec_driver_sql("SELECT title FROM task_steps").scalar_one() == step_title
+
+
+def test_alembic_0003_requires_indexed_task_owner_referencing_users(
+    migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "head")
+
+    inspector = inspect(engine)
+    columns = {column["name"]: column for column in inspector.get_columns("tasks")}
+    assert "owner_id" in columns
+    assert not columns["owner_id"]["nullable"]
+    indexes = {index["name"]: index["column_names"] for index in inspector.get_indexes("tasks")}
+    assert indexes["ix_tasks_owner_id"] == ["owner_id"]
+    foreign_keys = {fk["name"]: fk for fk in inspector.get_foreign_keys("tasks")}
+    owner_fk = foreign_keys["fk_tasks_owner_id_users"]
+    assert owner_fk["constrained_columns"] == ["owner_id"]
+    assert owner_fk["referred_table"] == "users"
+    assert owner_fk["referred_columns"] == ["id"]
+
+
+def apply_offline_migration(engine: Engine, config: Config, direction: str, revisions: str) -> None:
+    sql = StringIO()
+    config.output_buffer = sql
+    migrate = command.upgrade if direction == "upgrade" else command.downgrade
+    migrate(config, revisions, sql=True)
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        try:
+            connection.exec_driver_sql(sql.getvalue())
+        except DBAPIError:
+            connection.exec_driver_sql("ROLLBACK")
+            raise
+
+
+@pytest.mark.parametrize("offline", [False, True], ids=["online", "offline"])
+def test_alembic_0003_refuses_upgrade_with_unowned_tasks(
+    migration_database: tuple[Engine, Config], offline: bool
+) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "0002")
+    insert_titles(engine, b"Tarefa antiga", b"Passo antigo")
+    with engine.connect() as connection:
+        tasks_before = connection.exec_driver_sql("SELECT * FROM tasks").all()
+        steps_before = connection.exec_driver_sql("SELECT * FROM task_steps").all()
+
+    with pytest.raises(DBAPIError) as error:
+        if offline:
+            apply_offline_migration(engine, config, "upgrade", "0002:head")
+        else:
+            command.upgrade(config, "head")
+    assert isinstance(error.value.orig, RaiseException)
+
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0002"
+        assert not inspect(connection).has_table("users")
+        assert connection.exec_driver_sql("SELECT * FROM tasks").all() == tasks_before
+        assert connection.exec_driver_sql("SELECT * FROM task_steps").all() == steps_before
+
+
+@pytest.mark.parametrize("with_task", [False, True], ids=["user-only", "with-task"])
+@pytest.mark.parametrize("offline", [False, True], ids=["online", "offline"])
+def test_alembic_0003_refuses_downgrade_with_data(
+    migration_database: tuple[Engine, Config], with_task: bool, offline: bool
+) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "head")
+    owner_id = uuid4()
+    with engine.begin() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0003"
+        connection.execute(
+            text("INSERT INTO users (id, email, password_hash) VALUES (:id, 'pessoa@example.com', 'test-hash')"),
+            {"id": owner_id},
+        )
+        if with_task:
+            connection.execute(
+                text("INSERT INTO tasks (id, title, completed, owner_id) VALUES (:id, :title, false, :owner)"),
+                {"id": uuid4(), "title": b"Tarefa privada", "owner": owner_id},
+            )
+        tasks_before = connection.exec_driver_sql("SELECT * FROM tasks").all()
+        users_before = connection.exec_driver_sql("SELECT * FROM users").all()
+
+    with pytest.raises(DBAPIError) as error:
+        if offline:
+            apply_offline_migration(engine, config, "downgrade", "head:0002")
+        else:
+            command.downgrade(config, "0002")
+    assert isinstance(error.value.orig, RaiseException)
+
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0003"
+        assert connection.exec_driver_sql("SELECT * FROM tasks").all() == tasks_before
+        assert connection.exec_driver_sql("SELECT * FROM users").all() == users_before
+
+
+@pytest.mark.parametrize("offline", [False, True], ids=["online", "offline"])
+def test_alembic_0003_downgrades_empty_database_to_0002(
+    migration_database: tuple[Engine, Config], offline: bool
+) -> None:
+    engine, config = migration_database
+    if offline:
+        apply_offline_migration(engine, config, "upgrade", "base:head")
+    else:
+        command.upgrade(config, "head")
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0003"
+
+    if offline:
+        apply_offline_migration(engine, config, "downgrade", "head:0002")
+    else:
+        command.downgrade(config, "0002")
+
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0002"
+        inspector = inspect(connection)
+        assert not inspector.has_table("users")
+        assert "owner_id" not in {column["name"] for column in inspector.get_columns("tasks")}

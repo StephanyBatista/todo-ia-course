@@ -9,18 +9,35 @@ Pré-requisitos: `uv` com Python 3.14 disponível, Docker em execução e Docker
 ```bash
 uv sync --locked
 cp .env.example .env                     # ajuste as credenciais locais, se necessário
+uv run --locked python -c 'import secrets; print(secrets.token_hex(32))'
+# Preencha TODO_JWT_SECRET no .env com a chave gerada antes de iniciar.
 ./scripts/dev.sh
 ```
 
-O script carrega `.env` explicitamente no Compose e no `uv`, aguarda o PostgreSQL 17 local ficar pronto, aplica as migrations e só então inicia o Uvicorn. A documentação interativa fica em <http://127.0.0.1:8000/docs>. A porta do PostgreSQL só está publicada em `127.0.0.1`. Interrompa o Uvicorn com `Ctrl+C` e use `docker compose --env-file .env stop` para parar o banco sem apagar seu volume.
+`TODO_JWT_SECRET` não tem valor padrão: o exemplo contém um campo vazio. Gere uma chave diferente para cada ambiente (32 bytes aleatórios, representados por 64 caracteres hexadecimais). Gere-a em um terminal privado e não registre senhas, tokens ou a chave em logs. Trocar a chave invalida todos os tokens assinados com a anterior.
+
+O script carrega `.env` explicitamente no Compose e no `uv`, sem herdar a chave JWT nem as credenciais do PostgreSQL de outro ambiente. Aguarda o PostgreSQL 17 local ficar pronto, aplica as migrations e só então inicia o Uvicorn. A porta do PostgreSQL só está publicada em `127.0.0.1`. Interrompa o Uvicorn com `Ctrl+C` e use `docker compose --env-file .env stop` para parar o banco sem apagar seu volume.
 
 Mantenha `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` de acordo com `TODO_DATABASE_URL` em `.env`. As variáveis `POSTGRES_*` inicializam o volume vazio; trocar o arquivo não altera as credenciais de um volume já inicializado. Use uma URL `postgresql+psycopg://` com nome do banco e aplique percent-encoding aos caracteres reservados nas credenciais da URL (ex.: `@` → `%40`, `%` → `%25`); a senha `POSTGRES_PASSWORD` continua em texto literal, como no exemplo. Não versione `.env` nem exponha a URL em logs.
 
+## Cadastro, login e tarefas privadas
+
+- `POST /users` é público e recebe JSON com `email` e `password` (15 a 128 caracteres). Retorna `201` com `id` e `email`, sem token. E-mail já cadastrado retorna `409`.
+- `POST /login` é público e recebe JSON com `email` e `password` (1 a 128 caracteres). Retorna `200` com `access_token` e `token_type: "bearer"`, com `Cache-Control: no-store`. E-mail não cadastrado e senha incorreta retornam o mesmo `401`. Nos dois endpoints, o e-mail é validado sem distinguir maiúsculas de minúsculas e sem considerar espaços nas pontas; a senha não é normalizada nem truncada. Erros de validação não repetem o corpo nem os valores recebidos.
+- Envie `Authorization: Bearer <token>` em todas as operações de tarefas. O token vale 30 minutos, sem renovação automática, e não comprova titularidade do e-mail. A API atribui o dono na criação, não expõe `owner_id` e só permite acesso às tarefas da conta autenticada; uma conta nova começa com a lista vazia.
+- Nas rotas de tarefas, um token ausente, inválido, expirado ou de conta inexistente retorna `401` com `WWW-Authenticate: Bearer` antes de ler o corpo, mesmo se o JSON estiver malformado. Depois de autenticar, corpo ou parâmetros inválidos retornam `422` antes da busca; um pedido válido para tarefa alheia ou inexistente retorna o mesmo `404`, inclusive na atualização de passo.
+
+A documentação interativa e o esquema OpenAPI não são publicados pela API (`/docs`, `/redoc` e `/openapi.json` desabilitados).
+
 ## Migrations e deploy/CI
 
-A API exige `TODO_DATABASE_URL` explícita, validada ao iniciar, e não cria tabelas. Antes de iniciar ou atualizar a aplicação em outro ambiente, injete a URL e as credenciais do PostgreSQL de destino pelo ambiente/gerenciador de segredos e execute `uv run alembic upgrade head` em uma única etapa separada do deploy, não em cada réplica. A CLI do Alembic não lê `.env` por conta própria. As revisões ficam em `migrations/versions/` e são a fonte do DDL. Arquivos SQLite antigos não são lidos, importados nem removidos.
+A API exige `TODO_DATABASE_URL` e `TODO_JWT_SECRET` explícitas e validadas ao iniciar e não cria tabelas. Antes de iniciar ou atualizar a aplicação em outro ambiente, injete a URL, as credenciais do PostgreSQL de destino e a chave JWT pelo ambiente/gerenciador de segredos. Execute `uv run alembic upgrade head` em uma única etapa separada do deploy, não em cada réplica. A CLI do Alembic não lê `.env` por conta própria. As revisões ficam em `migrations/versions/` e são a fonte do DDL. Arquivos SQLite antigos não são lidos, importados nem removidos.
+
+Use HTTPS fora do desenvolvimento local. Antes de expor a API publicamente, configure limitação de tentativas de login e proteção contra abuso de cadastro (rate limiting no gateway). Essas proteções são requisitos externos: esta entrega não configura nem testa o gateway e não inclui limitador na aplicação.
 
 A revisão `0002` guarda os títulos de tarefas e passos em `BYTEA` com UTF-8 para preservar `U+0000`. O downgrade para `0001` é reversível para títulos representáveis em `VARCHAR(200)`. Se algum título contiver `U+0000`, o PostgreSQL aborta o downgrade inteiro sem modificar os títulos nem a versão do esquema.
+
+A revisão `0003` exige um dono para cada tarefa. O upgrade a partir de `0002` recusa um banco com tarefas antigas sem dono: não atribui donos nem exclui dados. O downgrade de `0003` para `0002` só é permitido sem tarefas nem contas, para não tornar tarefas privadas compartilhadas nem apagar credenciais. Se uma dessas verificações falhar, a transação é abortada sem mudar dados, esquema ou versão. Preserve os dados e avalie o destino deles separadamente antes de tentar outra migração; não automatize a exclusão para contornar a recusa.
 
 ## Comandos de teste
 

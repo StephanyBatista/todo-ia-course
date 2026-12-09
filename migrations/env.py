@@ -1,7 +1,8 @@
 from alembic import context
 
+from src.adapters.persistence import task_repository, user_repository  # Register both mappings with Base.
 from src.adapters.persistence.database import create_postgresql_engine, resolve_postgresql_url
-from src.adapters.persistence.task_repository import Base
+from src.adapters.persistence.models import Base
 
 
 database_url = context.config.attributes.get("database_url")

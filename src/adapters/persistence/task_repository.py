@@ -1,21 +1,22 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, delete, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, any_, delete, literal, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
+from src.adapters.persistence.models import Base
 from src.adapters.persistence.utf8_title import Utf8Title
 from src.domain.step import Step
 from src.domain.task import Task
-
-
-class Base(DeclarativeBase):
-    pass
 
 
 class TaskRow(Base):
     __tablename__ = "tasks"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", name="fk_tasks_owner_id_users"), index=True
+    )
     title: Mapped[str] = mapped_column(Utf8Title)
     completed: Mapped[bool]
     steps: Mapped[list["StepRow"]] = relationship(lazy="joined", order_by="StepRow.position")
@@ -44,8 +45,9 @@ class StepRow(Base):
 
 
 class SqlAlchemyTaskRepository:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, owner_id: UUID) -> None:
         self.session = session
+        self.owner_id = owner_id
 
     def add(self, task: Task) -> None:
         steps = [
@@ -53,44 +55,70 @@ class SqlAlchemyTaskRepository:
             for position, step in enumerate(task.steps)
         ]
         self.session.add(
-            TaskRow(id=task.id, title=task.title, completed=task.completed, steps=steps)
+            TaskRow(
+                id=task.id, owner_id=self.owner_id, title=task.title, completed=task.completed, steps=steps
+            )
         )
         self.session.commit()
 
     def get(self, task_id: UUID) -> Task | None:
-        row = self.session.get(TaskRow, task_id)
+        row = self.session.scalars(
+            select(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
+        ).unique().one_or_none()
         return row.to_entity() if row is not None else None
 
     def get_for_update(self, task_id: UUID) -> Task | None:
         locked_id = self.session.scalar(
-            select(TaskRow.id).where(TaskRow.id == task_id).with_for_update(of=TaskRow)
+            select(TaskRow.id)
+            .where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
+            .with_for_update(of=TaskRow)
         )
         if locked_id is None:
             return None
 
         # A new READ COMMITTED snapshot sees steps committed by the previous lock holder.
         row = self.session.scalars(
-            select(TaskRow).where(TaskRow.id == locked_id).execution_options(populate_existing=True)
+            select(TaskRow)
+            .where(TaskRow.id == locked_id, TaskRow.owner_id == self.owner_id)
+            .execution_options(populate_existing=True)
         ).unique().one()
         return row.to_entity()
 
     def list_all(self) -> list[Task]:
-        rows = self.session.scalars(select(TaskRow).order_by(TaskRow.id)).unique()
+        rows = self.session.scalars(
+            select(TaskRow).where(TaskRow.owner_id == self.owner_id).order_by(TaskRow.id)
+        ).unique()
         return [row.to_entity() for row in rows]
 
     def update(self, task: Task) -> bool:
-        row = self.session.get(TaskRow, task.id)
-        if row is None:
+        result = self.session.execute(
+            update(TaskRow)
+            .where(TaskRow.id == task.id, TaskRow.owner_id == self.owner_id)
+            .values(title=task.title, completed=task.completed)
+        )
+        if result.rowcount != 1:
             return False
-        row.title = task.title
-        row.completed = task.completed
-        step_states = {step.id: step.completed for step in task.steps}
-        for step in row.steps:
-            step.completed = step_states[step.id]
+
+        step_ids_by_completion: dict[bool, list[UUID]] = {}
+        for step in task.steps:
+            step_ids_by_completion.setdefault(step.completed, []).append(step.id)
+        for completed, step_ids in step_ids_by_completion.items():
+            # Bind the IDs as one parameter even for tasks with many steps.
+            self.session.execute(
+                update(StepRow)
+                .where(
+                    StepRow.task_id == task.id,
+                    StepRow.id == any_(literal(step_ids, type_=ARRAY(Uuid))),
+                    StepRow.completed != completed,
+                )
+                .values(completed=completed)
+            )
         self.session.commit()
         return True
 
     def delete(self, task_id: UUID) -> bool:
-        result = self.session.execute(delete(TaskRow).where(TaskRow.id == task_id))
+        result = self.session.execute(
+            delete(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
+        )
         self.session.commit()
         return result.rowcount == 1

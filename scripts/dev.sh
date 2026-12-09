@@ -8,7 +8,7 @@ if [ ! -f .env ]; then
 fi
 
 # Use o mesmo .env local no Compose e no uv, sem herdar credenciais de outro ambiente.
-unset POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB TODO_DATABASE_URL
+unset POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB TODO_DATABASE_URL TODO_JWT_SECRET
 docker compose --env-file .env up -d --wait
 uv run --locked --env-file .env alembic upgrade head
 exec uv run --locked --env-file .env uvicorn src.adapters.http.app:app --reload

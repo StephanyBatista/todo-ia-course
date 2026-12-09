@@ -1,25 +1,24 @@
-from collections.abc import Iterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
+from src.adapters.http.dependencies import get_session
 from src.adapters.http.schemas import StepUpdate, TaskCreate, TaskResponse, TaskUpdate
+from src.adapters.http.task_auth import ProtectedTaskRoute, get_current_user_id
 from src.adapters.persistence.task_repository import SqlAlchemyTaskRepository
 from src.domain.task import Task
 from src.services.task_service import TaskService
 
-router = APIRouter(prefix="/tasks", tags=["tasks"])
+router = APIRouter(prefix="/tasks", tags=["tasks"], route_class=ProtectedTaskRoute)
 
 
-def get_session(request: Request) -> Iterator[Session]:
-    with request.app.state.session_factory() as session:
-        yield session
-
-
-def get_task_service(session: Annotated[Session, Depends(get_session)]) -> TaskService:
-    return TaskService(SqlAlchemyTaskRepository(session))
+def get_task_service(
+    session: Annotated[Session, Depends(get_session)],
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+) -> TaskService:
+    return TaskService(SqlAlchemyTaskRepository(session, owner_id=user_id))
 
 
 Service = Annotated[TaskService, Depends(get_task_service)]
