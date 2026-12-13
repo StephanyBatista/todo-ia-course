@@ -1,7 +1,9 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from os import getenv
 from secrets import token_hex
 
+import sentry_sdk
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import sessionmaker
@@ -50,4 +52,31 @@ def create_app(database_url: str | None = None, *, jwt_secret: str | None = None
     return application
 
 
-app = create_app()
+def _create_app_from_env() -> FastAPI:
+    dsn = getenv("SENTRY_DSN", "").strip()
+    if dsn:
+        invalid_rate = "SENTRY_TRACES_SAMPLE_RATE must be a number between 0 and 1."
+        try:
+            sample_rate = float(getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1"))
+        except ValueError:
+            raise ValueError(invalid_rate) from None
+        if not 0 <= sample_rate <= 1:
+            raise ValueError(invalid_rate)
+        sentry_sdk.init(
+            dsn=dsn,
+            traces_sample_rate=sample_rate or None,
+            data_collection={
+                "user_info": False,
+                "http_bodies": [],
+                "http_headers": {"request": {"mode": "off"}},
+                "cookies": {"mode": "off"},
+                "url_query_params": {"mode": "off"},
+                "stack_frame_variables": False,
+                "database_query_data": False,
+            },
+        )
+
+    return create_app()
+
+
+app = _create_app_from_env()

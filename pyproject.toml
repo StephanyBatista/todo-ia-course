@@ -10,6 +10,7 @@ dependencies = [
     "psycopg[binary]>=3.2.10,<4",
     "pydantic>=2.12,<3",
     "PyJWT>=2.12,<3",
+    "sentry-sdk>=2.78,<3",
     "sqlalchemy>=2.0.44,<3",
     "uvicorn>=0.38,<1",
 ]
