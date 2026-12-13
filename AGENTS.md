@@ -39,6 +39,12 @@ A revisão `0002` guarda os títulos de tarefas e passos em `BYTEA` com UTF-8 pa
 
 A revisão `0003` exige um dono para cada tarefa. O upgrade a partir de `0002` recusa um banco com tarefas antigas sem dono: não atribui donos nem exclui dados. O downgrade de `0003` para `0002` só é permitido sem tarefas nem contas, para não tornar tarefas privadas compartilhadas nem apagar credenciais. Se uma dessas verificações falhar, a transação é abortada sem mudar dados, esquema ou versão. Preserve os dados e avalie o destino deles separadamente antes de tentar outra migração; não automatize a exclusão para contornar a recusa.
 
+## Observabilidade com Sentry
+
+A integração FastAPI é ativada na inicialização da aplicação quando `SENTRY_DSN` está preenchida. Configure o DSN do seu projeto no `.env` local ou injete a variável no ambiente do deploy. Use `SENTRY_ENVIRONMENT` para distinguir ambientes. O SDK envia erros e amostra 10% das transações por padrão; ajuste `SENTRY_TRACES_SAMPLE_RATE` entre `0` (só erros) e `1` (todas as transações). A coleta de corpos HTTP, cabeçalhos de requisição, cookies, parâmetros de URL e variáveis locais de exceções está desativada.
+
+Os testes em `tests/unit/test_sentry.py` verificam a captura de erros e transações sem enviar eventos ao Sentry.
+
 ## Comandos de teste
 
 ```bash
