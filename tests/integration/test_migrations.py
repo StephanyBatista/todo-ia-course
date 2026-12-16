@@ -51,7 +51,7 @@ def test_alembic_upgrade_head_is_repeatable_for_empty_database(
     database_engine: Engine, alembic_config: Config
 ) -> None:
     head = ScriptDirectory.from_config(alembic_config).get_current_head()
-    assert head == "0003"
+    assert head == "0004"
     command.upgrade(alembic_config, "head")
     command.check(alembic_config)
 
@@ -107,7 +107,7 @@ def test_alembic_0003_requires_indexed_task_owner_referencing_users(
     migration_database: tuple[Engine, Config],
 ) -> None:
     engine, config = migration_database
-    command.upgrade(config, "head")
+    command.upgrade(config, "0003")
 
     inspector = inspect(engine)
     columns = {column["name"]: column for column in inspector.get_columns("tasks")}
@@ -148,9 +148,9 @@ def test_alembic_0003_refuses_upgrade_with_unowned_tasks(
 
     with pytest.raises(DBAPIError) as error:
         if offline:
-            apply_offline_migration(engine, config, "upgrade", "0002:head")
+            apply_offline_migration(engine, config, "upgrade", "0002:0003")
         else:
-            command.upgrade(config, "head")
+            command.upgrade(config, "0003")
     assert isinstance(error.value.orig, RaiseException)
 
     with engine.connect() as connection:
@@ -166,7 +166,7 @@ def test_alembic_0003_refuses_downgrade_with_data(
     migration_database: tuple[Engine, Config], with_task: bool, offline: bool
 ) -> None:
     engine, config = migration_database
-    command.upgrade(config, "head")
+    command.upgrade(config, "0003")
     owner_id = uuid4()
     with engine.begin() as connection:
         assert MigrationContext.configure(connection).get_current_revision() == "0003"
@@ -188,7 +188,7 @@ def test_alembic_0003_refuses_downgrade_with_data(
 
     with pytest.raises(DBAPIError) as error:
         if offline:
-            apply_offline_migration(engine, config, "downgrade", "head:0002")
+            apply_offline_migration(engine, config, "downgrade", "0003:0002")
         else:
             command.downgrade(config, "0002")
     assert isinstance(error.value.orig, RaiseException)
@@ -205,14 +205,14 @@ def test_alembic_0003_downgrades_empty_database_to_0002(
 ) -> None:
     engine, config = migration_database
     if offline:
-        apply_offline_migration(engine, config, "upgrade", "base:head")
+        apply_offline_migration(engine, config, "upgrade", "base:0003")
     else:
-        command.upgrade(config, "head")
+        command.upgrade(config, "0003")
     with engine.connect() as connection:
         assert MigrationContext.configure(connection).get_current_revision() == "0003"
 
     if offline:
-        apply_offline_migration(engine, config, "downgrade", "head:0002")
+        apply_offline_migration(engine, config, "downgrade", "0003:0002")
     else:
         command.downgrade(config, "0002")
 
@@ -221,3 +221,33 @@ def test_alembic_0003_downgrades_empty_database_to_0002(
         inspector = inspect(connection)
         assert not inspector.has_table("users")
         assert "owner_id" not in {column["name"] for column in inspector.get_columns("tasks")}
+
+
+def test_alembic_0004_preserves_existing_tasks(migration_database: tuple[Engine, Config]) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "0003")
+    owner_id, task_id = uuid4(), uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO users VALUES (:id, 'pessoa@example.com', 'test-hash')"),
+            {"id": owner_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO tasks (id, title, completed, owner_id) VALUES (:id, :title, false, :owner)"
+            ),
+            {"id": task_id, "title": b"Tarefa antiga", "owner": owner_id},
+        )
+
+    command.upgrade(config, "0004")
+    with engine.begin() as connection:
+        row = connection.exec_driver_sql("SELECT id, title, owner_id, due_at FROM tasks").one()
+        assert tuple(row) == (task_id, b"Tarefa antiga", owner_id, None)
+        connection.exec_driver_sql("UPDATE tasks SET due_at = '2026-07-20T18:00:00Z'")
+
+    command.downgrade(config, "0003")
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0003"
+        assert "due_at" not in {c["name"] for c in inspect(connection).get_columns("tasks")}
+        row = connection.exec_driver_sql("SELECT id, title, owner_id FROM tasks").one()
+        assert tuple(row) == (task_id, b"Tarefa antiga", owner_id)

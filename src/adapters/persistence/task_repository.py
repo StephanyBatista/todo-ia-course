@@ -1,7 +1,18 @@
+from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, any_, delete, literal, select, update
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    UniqueConstraint,
+    Uuid,
+    any_,
+    delete,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
@@ -21,6 +32,7 @@ class TaskRow(Base):
     )
     title: Mapped[str] = mapped_column(Utf8Title)
     completed: Mapped[bool]
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     steps: Mapped[list[StepRow]] = relationship(lazy="joined", order_by="StepRow.position")
 
     def to_entity(self) -> Task:
@@ -29,6 +41,7 @@ class TaskRow(Base):
             title=self.title,
             completed=self.completed,
             steps=tuple(step.to_entity() for step in self.steps),
+            due_at=self.due_at,
         )
 
 
@@ -63,6 +76,7 @@ class SqlAlchemyTaskRepository:
                 title=task.title,
                 completed=task.completed,
                 steps=steps,
+                due_at=task.due_at,
             )
         )
         self.session.commit()
@@ -100,7 +114,9 @@ class SqlAlchemyTaskRepository:
 
     def list_all(self) -> list[Task]:
         rows = self.session.scalars(
-            select(TaskRow).where(TaskRow.owner_id == self.owner_id).order_by(TaskRow.id)
+            select(TaskRow)
+            .where(TaskRow.owner_id == self.owner_id)
+            .order_by(TaskRow.completed, TaskRow.due_at.asc().nulls_last(), TaskRow.id)
         ).unique()
         return [row.to_entity() for row in rows]
 
@@ -111,7 +127,7 @@ class SqlAlchemyTaskRepository:
             self.session.execute(
                 update(TaskRow)
                 .where(TaskRow.id == task.id, TaskRow.owner_id == self.owner_id)
-                .values(title=task.title, completed=task.completed)
+                .values(title=task.title, completed=task.completed, due_at=task.due_at)
             ),
         )
         if result.rowcount != 1:

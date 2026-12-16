@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
 from time import monotonic, sleep
 from uuid import UUID
 
@@ -31,6 +32,32 @@ def test_repository_cannot_read_lock_update_or_delete_another_owners_task(
         assert other_repository.update(task.update_step(task.steps[0].id, completed=True)) is False
         assert other_repository.delete(task.id) is False
         assert owner_repository.get(task.id) == task
+
+
+def test_repository_orders_tasks_by_completion_deadline_and_id(
+    database_engine: Engine, owner_id: UUID
+) -> None:
+    early = datetime.fromisoformat("2026-07-20T18:00:00Z")
+    same = datetime.fromisoformat("2026-07-20T15:00:00-03:00")
+    late = datetime.fromisoformat("2026-07-20T19:00:00Z")
+    tie_low = Task(id=UUID(int=6), title="A", due_at=early)
+    tie_high = Task(id=UUID(int=7), title="B", due_at=same)
+    later = Task(id=UUID(int=5), title="C", due_at=late)
+    undated = Task(id=UUID(int=4), title="D")
+    done_early = Task(id=UUID(int=3), title="E", completed=True, due_at=early)
+    done_late = Task(id=UUID(int=2), title="F", completed=True, due_at=late)
+    done_undated = Task(id=UUID(int=1), title="G", completed=True)
+    expected = [tie_low, tie_high, later, undated, done_early, done_late, done_undated]
+
+    with Session(database_engine) as session:
+        repository = SqlAlchemyTaskRepository(session, owner_id=owner_id)
+        for task in sorted(expected, key=lambda task: task.id, reverse=True):
+            repository.add(task)
+
+    for _ in range(2):
+        with Session(database_engine) as session:
+            repository = SqlAlchemyTaskRepository(session, owner_id=owner_id)
+            assert repository.list_all() == expected
 
 
 @pytest.mark.parametrize(
@@ -80,6 +107,7 @@ def test_update_batches_step_writes_without_rewriting_unchanged_steps(
 def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(
     database_engine: Engine, owner_id: UUID
 ) -> None:
+    deadline = datetime.fromisoformat("2026-07-20T18:00:00Z")
     backend_pid = text("SELECT pg_backend_pid()")
     second_pid: Future[int] = Future()
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -111,8 +139,8 @@ def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(
             with database_engine.connect().execution_options(
                 isolation_level="AUTOCOMMIT"
             ) as observer:
-                deadline = monotonic() + 5
-                while monotonic() < deadline:
+                wait_until = monotonic() + 5
+                while monotonic() < wait_until:
                     blockers = observer.execute(
                         text("SELECT pg_blocking_pids(:pid)"), {"pid": waiting_pid}
                     ).scalar_one()
@@ -129,11 +157,14 @@ def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(
                         "PostgreSQL did not report the second session waiting for the first."
                     )
 
-            assert first_repository.update(locked_task.update_step(first_step.id, completed=True))
+            assert first_repository.update(
+                locked_task.update(due_at=deadline).update_step(first_step.id, completed=True)
+            )
 
         updated_task = second_update.result(timeout=10)
 
     assert updated_task.completed is True
+    assert updated_task.due_at == deadline
     assert [step.completed for step in updated_task.steps] == [True, True]
     with Session(database_engine) as session:
         assert SqlAlchemyTaskRepository(session, owner_id=owner_id).get(task.id) == updated_task
