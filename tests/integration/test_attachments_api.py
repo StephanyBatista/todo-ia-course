@@ -191,8 +191,9 @@ def test_invalid_or_truncated_multipart(
     [
         ["multipart/form-data; boundary=part", "multipart/form-data; boundary=private"],
         ['multipart/form-data; Boundary = "private"; boundary=part'],
+        [r'multipart/form-data; boundary=part; note="a\\"; boundary=other; extra="b\\"'],
     ],
-    ids=["duplicate-header", "conflicting-boundaries"],
+    ids=["duplicate-header", "conflicting-boundaries", "conflicting-boundaries-escaped"],
 )
 def test_ambiguous_content_type_does_not_publish(
     client: TestClient, path: str, content_types: list[str], s3_client: Any, bucket_name: str

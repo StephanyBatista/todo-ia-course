@@ -98,6 +98,19 @@ def test_boundary_must_be_unique_outside_quotes() -> None:
         with pytest.raises(InvalidAttachmentError):
             await anext(read_uploads(request_for([PART, END], duplicate)))
 
+        escaped_backslash = rb'multipart/form-data; boundary=part; note="a\\"'
+        async with asynccontextmanager(read_uploads)(
+            request_for([PART, END], escaped_backslash)
+        ) as uploads:
+            assert uploads[0].name == "café"
+
+        duplicate_after_escaped_backslash = (
+            rb'multipart/form-data; boundary=part; note="a\\"; '
+            rb'boundary=other; extra="b\\"'
+        )
+        with pytest.raises(InvalidAttachmentError):
+            await anext(read_uploads(request_for([PART, END], duplicate_after_escaped_backslash)))
+
     asyncio.run(check())
 
 
