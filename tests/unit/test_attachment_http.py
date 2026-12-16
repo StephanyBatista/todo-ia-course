@@ -1,6 +1,6 @@
 import asyncio
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from contextlib import asynccontextmanager
 from threading import Event, get_ident
 from typing import Any
@@ -72,6 +72,20 @@ def test_chunked_and_unsafe_names(monkeypatch: pytest.MonkeyPatch) -> None:
     asyncio.run(check())
 
 
+def test_disposition_parameters_must_be_unique_outside_quotes() -> None:
+    async def check() -> None:
+        quoted = PART.replace(b"caf\xc3\xa9", b"a; filename=b; name=c")
+        async with asynccontextmanager(read_uploads)(request_for([quoted, END])) as uploads:
+            assert uploads[0].name == "a; filename=b; name=c"
+
+        duplicate = quoted.replace(b"filename=", b'FileName = "../private"; filename=', 1)
+        with pytest.raises(InvalidAttachmentError):
+            async with asynccontextmanager(read_uploads)(request_for([duplicate, END])):
+                pytest.fail("Accepted a duplicate filename parameter")
+
+    asyncio.run(check())
+
+
 def test_total_limit_counts_envelope_and_stops_reading() -> None:
     def chunks() -> Iterable[bytes]:
         data = b"x" * 1_000_000
@@ -97,7 +111,9 @@ def test_cleanup_retries_in_a_worker_thread(monkeypatch: pytest.MonkeyPatch) -> 
     class TransientOutbox(AttachmentOutbox):
         attempts = 0
 
-        def drain(self, task_id: UUID | None = None) -> int:
+        def drain(
+            self, task_id: UUID | None = None, *, only_ids: Sequence[UUID] | None = None
+        ) -> int:
             self.attempts += 1
             if self.attempts == 1:
                 raise SQLAlchemyError("private transient error")

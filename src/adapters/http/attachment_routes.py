@@ -90,5 +90,5 @@ def delete_attachment(
     task_id: UUID, attachment_id: UUID, service: Service, request: Request
 ) -> Response:
     service.delete(task_id, attachment_id)
-    try_cleanup(request.app.state.attachment_outbox, task_id)
+    try_cleanup(request.app.state.attachment_outbox, task_id, attachment_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

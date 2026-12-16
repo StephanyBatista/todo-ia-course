@@ -10,9 +10,14 @@ CLEANUP_INTERVAL = 30.0
 logger = logging.getLogger(__name__)
 
 
-def try_cleanup(outbox: AttachmentOutbox, task_id: UUID | None = None) -> None:
+def try_cleanup(
+    outbox: AttachmentOutbox, task_id: UUID | None = None, attachment_id: UUID | None = None
+) -> None:
     try:
-        outbox.drain(task_id)
+        if task_id is None:
+            outbox.drain()
+        else:
+            outbox.drain_deleted(task_id, attachment_id)
     except Exception:  # noqa: BLE001
         # The deletion is already committed. The durable intent remains for another pass.
         logger.warning("Attachment cleanup failed; will retry.")

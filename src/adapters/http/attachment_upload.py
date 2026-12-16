@@ -1,3 +1,4 @@
+import re
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import ExitStack
@@ -29,7 +30,7 @@ class _MultipartUploads:
         self.complete = False
         self.field = bytearray()
         self.value = bytearray()
-        self.disposition = b""
+        self.disposition: bytes | None = None
 
     def header_field(self, data: bytes, start: int, end: int) -> None:
         self.field.extend(data[start:end])
@@ -39,7 +40,7 @@ class _MultipartUploads:
 
     def header_end(self) -> None:
         if self.field.lower() == b"content-disposition":
-            if self.disposition:
+            if self.disposition is not None:
                 raise InvalidAttachmentError()
             self.disposition = bytes(self.value)
         self.field.clear()
@@ -48,9 +49,16 @@ class _MultipartUploads:
     def start_file(self) -> None:
         if len(self.uploads) >= MAX_ATTACHMENTS_PER_TASK:
             raise AttachmentCountLimitError()
-        # parse_options_header strips Windows paths. Reject them before normalization.
+        if self.disposition is None:
+            raise InvalidAttachmentError()
+        # parse_options_header strips Windows paths and keeps only the last value of each key.
         raw = self.disposition.replace(b'\\"', b"")
         if b"\\" in raw or raw.count(b'"') % 2:
+            raise InvalidAttachmentError()
+        # Ignore semicolons inside quoted values when checking for duplicate parameters.
+        parameters = re.sub(rb'"[^"]*"', b'""', raw).split(b";")[1:]
+        keys = [part.partition(b"=")[0].strip().lower() for part in parameters]
+        if keys.count(b"name") != 1 or keys.count(b"filename") != 1:
             raise InvalidAttachmentError()
         disposition, options = parse_options_header(self.disposition)
         if (
@@ -59,7 +67,7 @@ class _MultipartUploads:
             or b"filename" not in options
         ):
             raise InvalidAttachmentError()
-        self.disposition = b""
+        self.disposition = None
         self.name = options[b"filename"].decode("utf-8")
         self.stream = self.files.enter_context(
             tempfile.SpooledTemporaryFile(max_size=1_048_576)  # noqa: SIM115 - owned by ExitStack

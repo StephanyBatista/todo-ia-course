@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -7,6 +7,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from src.adapters.persistence.models import Base
 from src.services.attachment_service import AttachmentStorageError, ObjectStore
+
+_BATCH_SIZE = 10
 
 
 class AttachmentOutboxRow(Base):
@@ -22,7 +24,23 @@ class AttachmentOutbox:
         self.session_factory = session_factory
         self.store = store
 
-    def drain(self, task_id: UUID | None = None) -> int:
+    def drain_deleted(self, task_id: UUID, attachment_id: UUID | None = None) -> int:
+        if attachment_id is not None:
+            return self.drain(task_id, only_ids=[attachment_id])
+
+        # Freeze the newest due intents before older reservations can take a cascade's slots.
+        recent = (
+            select(AttachmentOutboxRow.id)
+            .where(AttachmentOutboxRow.task_id == task_id, AttachmentOutboxRow.due_at <= func.now())
+            .order_by(AttachmentOutboxRow.due_at.desc(), AttachmentOutboxRow.id)
+            .limit(_BATCH_SIZE)
+            .with_for_update(skip_locked=True)
+        )
+        with self.session_factory() as session:
+            ids = session.scalars(recent).all()
+        return self.drain(task_id, only_ids=ids)
+
+    def drain(self, task_id: UUID | None = None, *, only_ids: Sequence[UUID] | None = None) -> int:
         next_due = (
             select(AttachmentOutboxRow)
             .where(AttachmentOutboxRow.due_at <= func.now())
@@ -33,8 +51,13 @@ class AttachmentOutbox:
         if task_id is not None:
             next_due = next_due.where(AttachmentOutboxRow.task_id == task_id)
 
+        attempts = _BATCH_SIZE
+        if only_ids is not None:
+            next_due = next_due.where(AttachmentOutboxRow.id.in_(only_ids))
+            attempts = min(attempts, len(only_ids))
+
         resolved = 0
-        for _ in range(10):
+        for _ in range(attempts):
             with self.session_factory() as session, session.begin():
                 intent = session.scalar(next_due)
                 if intent is None:

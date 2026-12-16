@@ -148,6 +148,11 @@ def test_auth_before_body(anonymous_client: TestClient) -> None:
         PART.replace(b"private.bin", b"private\xff") + END,
         PART.replace(b"files", b"private") + END,
         PART[:-2] + b'Content-Disposition: form-data; name="files"; filename="b"\r\n\r\n' + END,
+        PART.replace(b"Content-Disposition:", b"Content-Disposition:\r\nContent-Disposition:")
+        + END,
+        PART.replace(b"Content-Disposition:", b"X-Other:") + END,
+        PART.replace(b'"private.bin"', b'"../private"; filename="ok"') + END,
+        PART.replace(b'name="files"', b'NAME = "private"; name="files"') + END,
         PART.replace(b'; filename="private.bin"', b"") + b"private" + END,
         b"--part--\r\n",
         b"private",
@@ -161,6 +166,10 @@ def test_auth_before_body(anonymous_client: TestClient) -> None:
         "bad-utf8",
         "wrong-field",
         "duplicate-disposition",
+        "empty-first-disposition",
+        "missing-disposition",
+        "duplicate-filename",
+        "duplicate-name",
         "no-filename",
         "empty",
         "bad-boundary",
@@ -234,6 +243,78 @@ def expire_intents(engine: Engine) -> None:
 
 def unavailable(**kwargs: Any) -> None:
     raise OSError("private SDK details")
+
+
+@pytest.mark.parametrize(
+    ("cascade", "residual", "backlog"),
+    [(True, False, 1), (True, True, 1), (False, True, 10), (False, True, 1)],
+)
+def test_delete_prioritizes_published_objects_over_due_reservations(
+    client: TestClient,
+    path: str,
+    database_engine: Engine,
+    s3_client: Any,
+    bucket_name: str,
+    object_store: S3ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+    cascade: bool,
+    residual: bool,
+    backlog: int,
+) -> None:
+    put = s3_client.put_object
+
+    def interrupted_put(**kwargs: Any) -> None:
+        if residual:
+            put(**kwargs)
+        unavailable()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(s3_client, "put_object", interrupted_put)
+        failed = client.post(path, files=[("files", ("old", b"old"))] * backlog)
+        assert failed.status_code == 503
+    before = s3_client.list_objects_v2(Bucket=bucket_name)
+    assert before["KeyCount"] == int(residual)
+    expire_intents(database_engine)
+    items = attach(client, path, 10 if cascade else 1)
+    url = path.removesuffix("/attachments") if cascade else path + "/" + items[0]["id"]
+    assert client.delete(url).status_code == 204
+    after = s3_client.list_objects_v2(Bucket=bucket_name)
+    assert after["KeyCount"] == before["KeyCount"]
+    if residual:
+        assert after["Contents"][0]["Key"] == before["Contents"][0]["Key"]
+    assert AttachmentOutbox(sessionmaker(database_engine), object_store).drain() == backlog
+    assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+
+
+def test_cascade_does_not_pick_up_reservations_expiring_during_cleanup(
+    client: TestClient,
+    path: str,
+    database_engine: Engine,
+    s3_client: Any,
+    bucket_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(s3_client, "put_object", unavailable)
+        assert client.post(path, files={"files": ("old", b"old")}).status_code == 503
+    attach(client, path, 10)
+    delete = s3_client.delete_object
+
+    def delete_and_expire(**kwargs: Any) -> None:
+        delete(**kwargs)
+        with database_engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE attachment_outbox SET due_at = now() WHERE due_at > now()"
+            )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(s3_client, "delete_object", delete_and_expire)
+        assert client.delete(path.removesuffix("/attachments")).status_code == 204
+    assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+    with database_engine.connect() as connection:
+        assert connection.exec_driver_sql(
+            "SELECT due_at <= now() FROM attachment_outbox"
+        ).scalar_one()
 
 
 def test_partial_put_recovery(
