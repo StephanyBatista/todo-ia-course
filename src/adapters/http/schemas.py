@@ -23,14 +23,22 @@ Title = Annotated[
 ]
 
 
-_ISO_DATETIME_PREFIX = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt]")
+_EXTENDED_DATETIME_PREFIX = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt]")
+_BASIC_DATETIME = re.compile(
+    r"([0-9]{4})([0-9]{2})([0-9]{2})[Tt]([0-9]{2})([0-9]{2})"
+    r"(?:([0-9]{2})([.,][0-9]+)?)?([Zz]|[+-][0-9]{2}:?[0-9]{2})"
+)
 
 
 def _require_iso_datetime(value: object) -> str:
     # AwareDatetime alone also accepts numeric timestamps, even as strings.
-    if not isinstance(value, str) or not _ISO_DATETIME_PREFIX.match(value):
-        raise ValueError("A deadline must be an ISO 8601 date and time with an explicit offset.")
-    return value
+    if isinstance(value, str):
+        if _EXTENDED_DATETIME_PREFIX.match(value):
+            return value
+        if match := _BASIC_DATETIME.fullmatch(value):
+            year, month, day, hour, minute, second, fraction, offset = match.groups()
+            return f"{year}-{month}-{day}T{hour}:{minute}:{second or '00'}{fraction or ''}{offset}"
+    raise ValueError("A deadline must be an ISO 8601 date and time with an explicit offset.")
 
 
 def _deadline_in_utc(value: datetime) -> datetime:

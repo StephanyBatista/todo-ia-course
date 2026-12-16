@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection, ExecutionContext
 from sqlalchemy.engine.interfaces import DBAPICursor
 from sqlalchemy.orm import Session
 
+from src.adapters.persistence.database import create_postgresql_engine
 from src.adapters.persistence.task_repository import SqlAlchemyTaskRepository
 from src.domain.task import Task
 from src.services.task_service import TaskService
@@ -32,6 +33,28 @@ def test_repository_cannot_read_lock_update_or_delete_another_owners_task(
         assert other_repository.update(task.update_step(task.steps[0].id, completed=True)) is False
         assert other_repository.delete(task.id) is False
         assert owner_repository.get(task.id) == task
+
+
+@pytest.mark.parametrize(
+    ("datestyle", "deadline"),
+    [("SQL,DMY", "2026-07-20T18:00:00Z"), ("ISO,YMD", "0001-01-01T00:00:00Z")],
+)
+def test_deadline_round_trips_with_non_default_database_settings(
+    database_engine: Engine, owner_id: UUID, datestyle: str, deadline: str
+) -> None:
+    url = database_engine.url.update_query_dict(
+        {"options": f"-c DateStyle={datestyle} -c TimeZone=Etc/GMT+3 -c application_name=task_test"}
+    )
+    engine = create_postgresql_engine(url)
+    try:
+        with Session(engine) as session:
+            repository = SqlAlchemyTaskRepository(session, owner_id=owner_id)
+            service = TaskService(repository)
+            created = service.create(title="Ler", due_at=datetime.fromisoformat(deadline))
+            assert service.list_all() == [created]
+            assert session.execute(text("SHOW application_name")).scalar_one() == "task_test"
+    finally:
+        engine.dispose()
 
 
 def test_repository_orders_tasks_by_completion_deadline_and_id(

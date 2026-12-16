@@ -103,6 +103,16 @@ def test_invalid_due_at(client: TestClient, due_at: str | int) -> None:
     assert client.get("/tasks").json() == [created.json()]
 
 
+def test_create_and_update_accept_basic_iso_deadlines(client: TestClient) -> None:
+    created = client.post("/tasks", json={"title": "Ler", "due_at": "20260720T150000-0300"})
+    assert created.status_code == 201
+    assert created.json()["due_at"] == "2026-07-20T18:00:00Z"
+
+    updated = client.patch(created.headers["location"], json={"due_at": "20260720T163015.123Z"})
+    assert updated.status_code == 200
+    assert updated.json()["due_at"] == "2026-07-20T16:30:15.123000Z"
+
+
 def test_patch_validation_does_not_echo_a_valid_due_at(client: TestClient) -> None:
     created = client.post("/tasks", json={"title": "Ler"})
     path = created.headers["location"]
@@ -110,7 +120,19 @@ def test_patch_validation_does_not_echo_a_valid_due_at(client: TestClient) -> No
     response = client.patch(path, json={"completed": None, "due_at": deadline})
     assert response.status_code == 422
     assert deadline not in response.text
+    assert response.json()["detail"][0]["loc"] == ["body"]
     assert client.get(path).json() == created.json()
+
+
+def test_validation_retains_known_field_location_but_not_arbitrary_keys(client: TestClient) -> None:
+    deadline = "2026-07-20T18:00:00Z"
+    response = client.post("/tasks", json={"title": "", "due_at": deadline, deadline: None})
+    assert response.status_code == 422
+    assert deadline not in response.text
+    errors = response.json()["detail"]
+    assert {error["type"] for error in errors} == {"string_too_short", "extra_forbidden"}
+    assert ["body", "title"] in [error["loc"] for error in errors]
+    assert all(error.keys() == {"loc", "type", "msg"} for error in errors)
 
 
 def test_task_and_step_titles_with_nul_survive_create_and_rename(client: TestClient) -> None:
@@ -300,7 +322,10 @@ def test_missing_task_returns_404(client: TestClient, method: str) -> None:
 
 
 def test_invalid_uuid_returns_422(client: TestClient) -> None:
-    assert client.get("/tasks/not-a-uuid").status_code == 422
+    response = client.get("/tasks/not-a-uuid")
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["path", "task_id"]
+    assert "not-a-uuid" not in response.text
 
 
 @pytest.mark.parametrize(

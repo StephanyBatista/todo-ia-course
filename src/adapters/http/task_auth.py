@@ -14,6 +14,16 @@ from src.adapters.persistence.user_repository import SqlAlchemyUserRepository
 from src.adapters.security.jwt_tokens import InvalidTokenError
 
 _BEARER = re.compile(r"Bearer +([a-z0-9._~+/-]+=*)", re.IGNORECASE | re.ASCII)
+_VALIDATION_LOCATIONS = {
+    "body",
+    "path",
+    "task_id",
+    "step_id",
+    "title",
+    "steps",
+    "completed",
+    "due_at",
+}
 
 
 def _unauthorized() -> HTTPException:
@@ -56,11 +66,23 @@ class ProtectedTaskRoute(APIRoute):
             request.state.user_id = user_id
             try:
                 return await handle_request(request)
-            except RequestValidationError:
-                # Validation errors can include the entire payload, not just the invalid field.
+            except RequestValidationError as error:
+                # Even validation locations can include user input (extra JSON keys).
+                details = [
+                    {
+                        "loc": [
+                            part
+                            if isinstance(part, int) or part in _VALIDATION_LOCATIONS
+                            else "unknown"
+                            for part in entry["loc"]
+                        ],
+                        "type": entry["type"],
+                        "msg": "Invalid task request.",
+                    }
+                    for entry in error.errors()
+                ]
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Invalid task request.",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=details
                 ) from None
             except StarletteHTTPException as error:
                 # FastAPI wraps an invalid JSON encoding in an HTTP 400.
