@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,13 @@ def test_task_trims_title_and_starts_incomplete() -> None:
     assert task.title == "Comprar pão"
     assert task.completed is False
     assert task.steps == ()
+
+
+def test_task_normalizes_due_at() -> None:
+    task = Task(id=uuid4(), title="Ler", due_at=datetime.fromisoformat("2001-07-20T23:30:00-03:00"))
+
+    assert task.due_at is not None and task.due_at.tzinfo is UTC
+    assert task.due_at.isoformat() == "2001-07-21T02:30:00+00:00"
 
 
 @pytest.mark.parametrize("step_completed", [False, True])

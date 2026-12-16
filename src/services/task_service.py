@@ -1,4 +1,6 @@
 from collections.abc import Sequence
+from datetime import datetime
+from types import EllipsisType
 from uuid import UUID, uuid4
 
 from src.domain.step import Step
@@ -15,9 +17,11 @@ class TaskService:
     def __init__(self, repository: TaskRepository) -> None:
         self.repository = repository
 
-    def create(self, *, title: str, step_titles: Sequence[str] = ()) -> Task:
+    def create(
+        self, *, title: str, step_titles: Sequence[str] = (), due_at: datetime | None = None
+    ) -> Task:
         steps = tuple(Step(id=uuid4(), title=step_title) for step_title in step_titles)
-        task = Task(id=uuid4(), title=title, steps=steps)
+        task = Task(id=uuid4(), title=title, steps=steps, due_at=due_at)
         self.repository.add(task)
         return task
 
@@ -31,10 +35,15 @@ class TaskService:
         return self.repository.list_all()
 
     def update(
-        self, task_id: UUID, *, title: str | None = None, completed: bool | None = None
+        self,
+        task_id: UUID,
+        *,
+        title: str | None = None,
+        completed: bool | None = None,
+        due_at: datetime | None | EllipsisType = ...,
     ) -> Task:
         task = self._get_for_update(task_id)
-        return self._save(task.update(title=title, completed=completed))
+        return self._save(task.update(title=title, completed=completed, due_at=due_at))
 
     def update_step(self, task_id: UUID, step_id: UUID, *, completed: bool) -> Task:
         task = self._get_for_update(task_id)
