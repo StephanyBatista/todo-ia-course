@@ -156,7 +156,9 @@ def test_completing_all_steps_completes_task_and_reopening_one_reopens_it(
     assert service.get(task.id) == reopened
 
 
-def test_task_with_steps_can_be_renamed_but_not_set_completed_manually(service: TaskService) -> None:
+def test_task_with_steps_can_be_renamed_but_not_set_completed_manually(
+    service: TaskService,
+) -> None:
     task = service.create(title="Ler", step_titles=["Escolher"])
 
     with pytest.raises(TaskCompletionControlledByStepsError):

@@ -20,5 +20,8 @@ def downgrade() -> None:
     for table in ("tasks", "task_steps"):
         # PostgreSQL rejects U+0000 in convert_from and rolls back the downgrade.
         op.alter_column(
-            table, "title", type_=sa.String(length=200), postgresql_using="convert_from(title, 'UTF8')"
+            table,
+            "title",
+            type_=sa.String(length=200),
+            postgresql_using="convert_from(title, 'UTF8')",
         )

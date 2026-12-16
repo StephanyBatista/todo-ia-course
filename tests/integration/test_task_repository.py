@@ -47,7 +47,9 @@ def test_update_batches_step_writes_without_rewriting_unchanged_steps(
     with database_engine.connect() as connection, Session(connection) as session:
         repository = SqlAlchemyTaskRepository(session, owner_id=owner_id)
         service = TaskService(repository)
-        task = service.create(title="Ler", step_titles=["Escolher", "Abrir", "Ler", "Revisar", "Guardar"])
+        task = service.create(
+            title="Ler", step_titles=["Escolher", "Abrir", "Ler", "Revisar", "Guardar"]
+        )
         service.update_step(task.id, task.steps[0].id, completed=True)
         locked_task = repository.get_for_update(task.id)
         assert locked_task is not None
@@ -83,7 +85,9 @@ def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(
     with ThreadPoolExecutor(max_workers=1) as executor:
         with Session(database_engine) as first_session:
             first_repository = SqlAlchemyTaskRepository(first_session, owner_id=owner_id)
-            task = TaskService(first_repository).create(title="Ler", step_titles=["Escolher", "Ler"])
+            task = TaskService(first_repository).create(
+                title="Ler", step_titles=["Escolher", "Ler"]
+            )
             first_step, second_step = task.steps
             first_pid = first_session.execute(backend_pid).scalar_one()
             isolation = first_session.execute(text("SHOW transaction_isolation")).scalar_one()
@@ -97,12 +101,16 @@ def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(
                     second_session.execute(text("SET LOCAL statement_timeout = '15s'"))
                     second_pid.set_result(second_session.execute(backend_pid).scalar_one())
                     repository = SqlAlchemyTaskRepository(second_session, owner_id=owner_id)
-                    return TaskService(repository).update_step(task.id, second_step.id, completed=True)
+                    return TaskService(repository).update_step(
+                        task.id, second_step.id, completed=True
+                    )
 
             second_update = executor.submit(complete_second_step)
             waiting_pid = second_pid.result(timeout=5)
             assert waiting_pid != first_pid
-            with database_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
+            with database_engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as observer:
                 deadline = monotonic() + 5
                 while monotonic() < deadline:
                     blockers = observer.execute(
@@ -112,10 +120,14 @@ def test_get_for_update_waits_for_row_lock_then_reads_committed_steps(
                         break
                     if second_update.done():
                         second_update.result()
-                        pytest.fail("The second update finished before the first released its lock.")
+                        pytest.fail(
+                            "The second update finished before the first released its lock."
+                        )
                     sleep(0.02)
                 else:
-                    pytest.fail("PostgreSQL did not report the second session waiting for the first.")
+                    pytest.fail(
+                        "PostgreSQL did not report the second session waiting for the first."
+                    )
 
             assert first_repository.update(locked_task.update_step(first_step.id, completed=True))
 

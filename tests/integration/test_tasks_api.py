@@ -19,7 +19,10 @@ def test_crud_endpoints(client: TestClient) -> None:
     assert created.status_code == 201
     task = created.json()
     assert task == {
-        "id": str(UUID(task["id"])), "title": "Comprar pão", "completed": False, "steps": []
+        "id": str(UUID(task["id"])),
+        "title": "Comprar pão",
+        "completed": False,
+        "steps": [],
     }
     path = created.headers["location"]
     assert path == f"/tasks/{task['id']}"
@@ -100,7 +103,10 @@ def test_changes_survive_app_restart(
         response = client.get(path, headers=headers)
         assert response.status_code == 200
         assert response.json() == {
-            "id": created.json()["id"], "title": "Depois", "completed": True, "steps": []
+            "id": created.json()["id"],
+            "title": "Depois",
+            "completed": True,
+            "steps": [],
         }
 
 
@@ -246,7 +252,14 @@ def test_create_rejects_invalid_payload(client: TestClient, payload: dict[str, o
 
 @pytest.mark.parametrize(
     "payload",
-    [{}, {"title": None}, {"title": " "}, {"completed": None}, {"completed": "true"}, {"unknown": 1}],
+    [
+        {},
+        {"title": None},
+        {"title": " "},
+        {"completed": None},
+        {"completed": "true"},
+        {"unknown": 1},
+    ],
 )
 def test_update_rejects_invalid_payload(client: TestClient, payload: dict[str, object]) -> None:
     created = client.post("/tasks", json={"title": "Ler"})
@@ -257,9 +270,12 @@ def test_update_rejects_invalid_payload(client: TestClient, payload: dict[str, o
 
 
 @pytest.mark.parametrize(
-    "payload", [{}, {"completed": None}, {"completed": "true"}, {"completed": True, "title": "Outro"}]
+    "payload",
+    [{}, {"completed": None}, {"completed": "true"}, {"completed": True, "title": "Outro"}],
 )
-def test_step_update_rejects_invalid_payload(client: TestClient, payload: dict[str, object]) -> None:
+def test_step_update_rejects_invalid_payload(
+    client: TestClient, payload: dict[str, object]
+) -> None:
     created = client.post("/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]})
     path = created.headers["location"]
     step_id = created.json()["steps"][0]["id"]

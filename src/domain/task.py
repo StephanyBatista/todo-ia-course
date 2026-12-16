@@ -3,8 +3,9 @@ from typing import Self
 from uuid import UUID
 
 from src.domain.step import Step
-from src.domain.title import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
-from src.domain.title import normalize_title
+from src.domain.title import MAX_TITLE_LENGTH, normalize_title
+
+__all__ = ["MAX_TITLE_LENGTH", "StepNotFoundError", "Task", "TaskCompletionControlledByStepsError"]
 
 
 class StepNotFoundError(LookupError):
@@ -14,7 +15,9 @@ class StepNotFoundError(LookupError):
 
 class TaskCompletionControlledByStepsError(ValueError):
     def __init__(self) -> None:
-        super().__init__("Change step completion instead of setting completion for a task with steps.")
+        super().__init__(
+            "Change step completion instead of setting completion for a task with steps."
+        )
 
 
 @dataclass(frozen=True, slots=True)

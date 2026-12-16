@@ -12,7 +12,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.adapters.persistence.user_repository import SqlAlchemyUserRepository
 from src.adapters.security.jwt_tokens import InvalidTokenError
 
-
 _BEARER = re.compile(r"Bearer +([a-z0-9._~+/-]+=*)", re.IGNORECASE | re.ASCII)
 
 
@@ -48,7 +47,9 @@ class ProtectedTaskRoute(APIRoute):
                 user_id = request.app.state.jwt_codec.subject(token)
             except InvalidTokenError:
                 raise _unauthorized() from None
-            if not await run_in_threadpool(_user_exists, request.app.state.session_factory, user_id):
+            if not await run_in_threadpool(
+                _user_exists, request.app.state.session_factory, user_id
+            ):
                 raise _unauthorized()
 
             request.state.user_id = user_id
