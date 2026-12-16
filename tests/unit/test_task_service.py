@@ -10,6 +10,7 @@ from src.services.task_service import TaskNotFoundError, TaskService
 class InMemoryTaskRepository:
     def __init__(self) -> None:
         self.tasks: dict[UUID, Task] = {}
+        self.attachment_ids: dict[UUID, tuple[UUID, ...]] = {}
 
     def add(self, task: Task) -> None:
         self.tasks[task.id] = task
@@ -29,8 +30,10 @@ class InMemoryTaskRepository:
         self.tasks[task.id] = task
         return True
 
-    def delete(self, task_id: UUID) -> bool:
-        return self.tasks.pop(task_id, None) is not None
+    def delete(self, task_id: UUID) -> tuple[UUID, ...] | None:
+        if self.tasks.pop(task_id, None) is None:
+            return None
+        return self.attachment_ids.pop(task_id, ())
 
 
 @pytest.fixture
@@ -194,15 +197,26 @@ def test_delete_removes_only_the_requested_task(service: TaskService) -> None:
     first = service.create(title="Ler")
     second = service.create(title="Comprar pão")
 
-    service.delete(first.id)
-
+    assert service.delete(first.id) == ()
     assert service.list_all() == [second]
+
+
+def test_delete_returns_only_ids_of_cascaded_attachments(
+    service: TaskService, repository: InMemoryTaskRepository
+) -> None:
+    task = service.create(title="Ler")
+    ids = (uuid4(), uuid4())
+    repository.attachment_ids[task.id] = ids
+
+    assert service.delete(task.id) == ids
+    with pytest.raises(TaskNotFoundError):
+        service.delete(task.id)
 
 
 @pytest.mark.parametrize("operation", ["get", "update", "update_step", "delete"])
 def test_operations_on_missing_tasks_raise_not_found(service: TaskService, operation: str) -> None:
     missing_id = uuid4()
-    actions: dict[str, Callable[[], Task | None]] = {
+    actions: dict[str, Callable[[], Task | tuple[UUID, ...]]] = {
         "get": lambda: service.get(missing_id),
         "update": lambda: service.update(missing_id, completed=True),
         "update_step": lambda: service.update_step(missing_id, uuid4(), completed=True),

@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from src.adapters.http.app import create_app
 from src.adapters.persistence.attachment_outbox import AttachmentOutbox
@@ -284,6 +284,46 @@ def test_delete_prioritizes_published_objects_over_due_reservations(
         assert after["Contents"][0]["Key"] == before["Contents"][0]["Key"]
     assert AttachmentOutbox(sessionmaker(database_engine), object_store).drain() == backlog
     assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+
+
+@pytest.mark.parametrize("count", [0, 10])
+def test_cascade_excludes_reservation_expiring_between_commit_and_cleanup(
+    client: TestClient,
+    path: str,
+    database_engine: Engine,
+    s3_client: Any,
+    bucket_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(s3_client, "put_object", unavailable)
+        assert client.post(path, files={"files": ("old", b"old")}).status_code == 503
+    with database_engine.connect() as connection:
+        reservation = connection.exec_driver_sql("SELECT id FROM attachment_outbox").scalar_one()
+    if count:
+        attach(client, path, count)
+    assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == count
+
+    def expire_after_commit(_session: Session) -> None:
+        with database_engine.begin() as connection:
+            assert connection.exec_driver_sql("SELECT count(*) FROM tasks").scalar_one() == 0
+            expired = connection.exec_driver_sql(
+                "UPDATE attachment_outbox SET due_at = clock_timestamp() "
+                "WHERE due_at > now() RETURNING id"
+            ).scalar_one()
+            assert expired == reservation
+
+    event.listen(Session, "after_commit", expire_after_commit, once=True)
+    try:
+        assert client.delete(path.removesuffix("/attachments")).status_code == 204
+    finally:
+        event.remove(Session, "after_commit", expire_after_commit)
+    assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+    with database_engine.connect() as connection:
+        assert connection.exec_driver_sql(
+            "SELECT id, due_at <= now() FROM attachment_outbox"
+        ).one() == (reservation, True)
 
 
 def test_cascade_does_not_pick_up_reservations_expiring_during_cleanup(

@@ -24,22 +24,6 @@ class AttachmentOutbox:
         self.session_factory = session_factory
         self.store = store
 
-    def drain_deleted(self, task_id: UUID, attachment_id: UUID | None = None) -> int:
-        if attachment_id is not None:
-            return self.drain(task_id, only_ids=[attachment_id])
-
-        # Freeze the newest due intents before older reservations can take a cascade's slots.
-        recent = (
-            select(AttachmentOutboxRow.id)
-            .where(AttachmentOutboxRow.task_id == task_id, AttachmentOutboxRow.due_at <= func.now())
-            .order_by(AttachmentOutboxRow.due_at.desc(), AttachmentOutboxRow.id)
-            .limit(_BATCH_SIZE)
-            .with_for_update(skip_locked=True)
-        )
-        with self.session_factory() as session:
-            ids = session.scalars(recent).all()
-        return self.drain(task_id, only_ids=ids)
-
     def drain(self, task_id: UUID | None = None, *, only_ids: Sequence[UUID] | None = None) -> int:
         next_due = (
             select(AttachmentOutboxRow)

@@ -63,6 +63,6 @@ def update_step(task_id: UUID, step_id: UUID, payload: StepUpdate, service: Serv
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_FOUND)
 def delete_task(task_id: UUID, service: Service, request: Request) -> Response:
-    service.delete(task_id)
-    try_cleanup(request.app.state.attachment_outbox, task_id)
+    attachment_ids = service.delete(task_id)
+    try_cleanup(request.app.state.attachment_outbox, task_id, attachment_ids)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -11,13 +11,12 @@ logger = logging.getLogger(__name__)
 
 
 def try_cleanup(
-    outbox: AttachmentOutbox, task_id: UUID | None = None, attachment_id: UUID | None = None
+    outbox: AttachmentOutbox,
+    task_id: UUID | None = None,
+    attachment_ids: tuple[UUID, ...] | None = None,
 ) -> None:
     try:
-        if task_id is None:
-            outbox.drain()
-        else:
-            outbox.drain_deleted(task_id, attachment_id)
+        outbox.drain(task_id, only_ids=attachment_ids)
     except Exception:  # noqa: BLE001
         # The deletion is already committed. The durable intent remains for another pass.
         logger.warning("Attachment cleanup failed; will retry.")
