@@ -24,7 +24,7 @@ class _CredentialRequest(Request):
         await self.body()
         try:
             return await super().json()
-        except (ValueError, RecursionError):
+        except ValueError, RecursionError:
             raise _invalid_credentials_payload() from None
 
 
@@ -44,9 +44,13 @@ class CredentialRoute(APIRoute):
 router = APIRouter(route_class=CredentialRoute, tags=["auth"])
 
 
-def get_auth_service(request: Request, session: Annotated[Session, Depends(get_session)]) -> AuthService:
+def get_auth_service(
+    request: Request, session: Annotated[Session, Depends(get_session)]
+) -> AuthService:
     return AuthService(
-        SqlAlchemyUserRepository(session), request.app.state.password_hasher, request.app.state.dummy_hash
+        SqlAlchemyUserRepository(session),
+        request.app.state.password_hasher,
+        request.app.state.dummy_hash,
     )
 
 
@@ -63,7 +67,9 @@ def register_user(payload: UserCreate, service: Service) -> UserResponse:
 
 
 @router.post("/login")
-def login(payload: LoginRequest, service: Service, request: Request, response: Response) -> LoginResponse:
+def login(
+    payload: LoginRequest, service: Service, request: Request, response: Response
+) -> LoginResponse:
     try:
         user = service.login(email=payload.email, password=payload.password.get_secret_value())
     except InvalidCredentialsError:

@@ -22,7 +22,7 @@ def get_task_service(
 
 
 Service = Annotated[TaskService, Depends(get_task_service)]
-NOT_FOUND = {404: {"description": "Task not found"}}
+NOT_FOUND: dict[int | str, dict[str, str]] = {404: {"description": "Task not found"}}
 
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)

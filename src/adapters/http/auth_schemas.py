@@ -17,7 +17,9 @@ class _Credentials(BaseModel):
         try:
             address = validate_email(email.strip(), check_deliverability=False)
             local_part = normalize("NFC", address.local_part.casefold())
-            return validate_email(f"{local_part}@{address.domain}", check_deliverability=False).normalized
+            return validate_email(
+                f"{local_part}@{address.domain}", check_deliverability=False
+            ).normalized
         except EmailNotValidError:
             raise ValueError("Invalid email address.") from None
 

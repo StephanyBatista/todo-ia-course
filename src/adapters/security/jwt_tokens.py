@@ -56,7 +56,7 @@ class JwtTokenCodec:
                 audience=_AUDIENCE,
                 options={"require": _REQUIRED_CLAIMS, "strict_aud": True},
             )
-        except (jwt.InvalidTokenError, TypeError, OverflowError, UnicodeError):
+        except jwt.InvalidTokenError, TypeError, OverflowError, UnicodeError:
             raise InvalidTokenError("Invalid token.") from None
 
         issued_at, expires_at = claims["iat"], claims["exp"]

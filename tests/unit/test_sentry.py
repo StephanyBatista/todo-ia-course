@@ -80,14 +80,19 @@ def test_sentry_reports_error_and_respects_trace_sampling(
 
     assert response.status_code == 500
     [error] = [event for envelope in sentry_envelopes if (event := envelope.get_event())]
+    assert "exception" in error
     assert error["exception"]["values"][-1]["value"] == "Synthetic test failure"
     transactions = [
         event for envelope in sentry_envelopes if (event := envelope.get_transaction_event())
     ]
     if sample_rate == "1.0":
         [transaction] = transactions
+        assert "transaction" in transaction
+        assert "contexts" in error and "contexts" in transaction
         assert transaction["transaction"].endswith("/synthetic-error")
-        assert error["contexts"]["trace"]["trace_id"] == transaction["contexts"]["trace"]["trace_id"]
+        assert (
+            error["contexts"]["trace"]["trace_id"] == transaction["contexts"]["trace"]["trace_id"]
+        )
     else:
         assert not transactions
     assert all(b"synthetic-private-" not in envelope.serialize() for envelope in sentry_envelopes)

@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import Engine, text
 
-
 AccountFactory = Callable[[TestClient, str], tuple[UUID, dict[str, str]]]
 
 
@@ -46,8 +45,11 @@ def test_invalid_jwt_returns_the_same_bearer_challenge_as_missing_token(
     key = b"\x00" * 32 if invalid == "signature" else bytes.fromhex(jwt_secret)
     token = jwt.encode(
         {
-            "sub": str(user_id), "iat": expires_at - 1800, "exp": expires_at,
-            "iss": "todo-list-api", "aud": "todo-list-api",
+            "sub": str(user_id),
+            "iat": expires_at - 1800,
+            "exp": expires_at,
+            "iss": "todo-list-api",
+            "aud": "todo-list-api",
         },
         key,
         algorithm="HS256",
@@ -93,13 +95,16 @@ def test_bearer_scheme_is_case_insensitive(
 ) -> None:
     _, headers = account_factory(anonymous_client, "case@example.com")
     response = anonymous_client.get(
-        "/tasks", headers={"Authorization": headers["Authorization"].replace("Bearer ", "bEaReR ", 1)}
+        "/tasks",
+        headers={"Authorization": headers["Authorization"].replace("Bearer ", "bEaReR ", 1)},
     )
     assert response.status_code == 200
     assert response.json() == []
 
 
-@pytest.mark.parametrize("body", [b'{"title":', b'{"title":"\xff"}'], ids=["truncated", "invalid-utf8"])
+@pytest.mark.parametrize(
+    "body", [b'{"title":', b'{"title":"\xff"}'], ids=["truncated", "invalid-utf8"]
+)
 def test_authentication_precedes_decoding_malformed_task_json(
     anonymous_client: TestClient, account_factory: AccountFactory, body: bytes
 ) -> None:
@@ -108,7 +113,9 @@ def test_authentication_precedes_decoding_malformed_task_json(
     assert_bearer_challenge(unauthenticated)
 
     _, headers = account_factory(anonymous_client, "malformed@example.com")
-    authenticated = anonymous_client.post("/tasks", content=body, headers={**json_headers, **headers})
+    authenticated = anonymous_client.post(
+        "/tasks", content=body, headers={**json_headers, **headers}
+    )
     assert authenticated.status_code == 422
 
 
@@ -149,7 +156,9 @@ def test_accounts_can_only_create_read_update_and_delete_their_own_tasks(
             method, f"/tasks/{missing_id}{suffix}", json=payload, headers=headers_b
         )
         assert foreign.status_code == missing.status_code == 404
-        assert foreign.json() == {"detail": missing.json()["detail"].replace(missing_id, task_a["id"])}
+        assert foreign.json() == {
+            "detail": missing.json()["detail"].replace(missing_id, task_a["id"])
+        }
 
     assigned_to_other_owner = anonymous_client.post(
         "/tasks", json={"title": "Não salvar", "owner_id": str(owner_a)}, headers=headers_b
@@ -159,10 +168,14 @@ def test_accounts_can_only_create_read_update_and_delete_their_own_tasks(
     assert anonymous_client.get("/tasks", headers=headers_b).json() == [task_b]
     assert anonymous_client.get(path_a, headers=headers_a).json() == task_a
 
-    completed = anonymous_client.patch(path_a + step_suffix, json={"completed": True}, headers=headers_a)
+    completed = anonymous_client.patch(
+        path_a + step_suffix, json={"completed": True}, headers=headers_a
+    )
     assert completed.status_code == 200
     assert completed.json() == {
-        **task_a, "completed": True, "steps": [{**task_a["steps"][0], "completed": True}]
+        **task_a,
+        "completed": True,
+        "steps": [{**task_a["steps"][0], "completed": True}],
     }
     assert anonymous_client.delete(path_a, headers=headers_a).status_code == 204
     assert anonymous_client.get("/tasks", headers=headers_a).json() == []

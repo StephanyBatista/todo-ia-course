@@ -1,7 +1,9 @@
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, UniqueConstraint, Uuid, any_, delete, literal, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from src.adapters.persistence.models import Base
@@ -19,7 +21,7 @@ class TaskRow(Base):
     )
     title: Mapped[str] = mapped_column(Utf8Title)
     completed: Mapped[bool]
-    steps: Mapped[list["StepRow"]] = relationship(lazy="joined", order_by="StepRow.position")
+    steps: Mapped[list[StepRow]] = relationship(lazy="joined", order_by="StepRow.position")
 
     def to_entity(self) -> Task:
         return Task(
@@ -56,15 +58,23 @@ class SqlAlchemyTaskRepository:
         ]
         self.session.add(
             TaskRow(
-                id=task.id, owner_id=self.owner_id, title=task.title, completed=task.completed, steps=steps
+                id=task.id,
+                owner_id=self.owner_id,
+                title=task.title,
+                completed=task.completed,
+                steps=steps,
             )
         )
         self.session.commit()
 
     def get(self, task_id: UUID) -> Task | None:
-        row = self.session.scalars(
-            select(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
-        ).unique().one_or_none()
+        row = (
+            self.session.scalars(
+                select(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
+            )
+            .unique()
+            .one_or_none()
+        )
         return row.to_entity() if row is not None else None
 
     def get_for_update(self, task_id: UUID) -> Task | None:
@@ -77,11 +87,15 @@ class SqlAlchemyTaskRepository:
             return None
 
         # A new READ COMMITTED snapshot sees steps committed by the previous lock holder.
-        row = self.session.scalars(
-            select(TaskRow)
-            .where(TaskRow.id == locked_id, TaskRow.owner_id == self.owner_id)
-            .execution_options(populate_existing=True)
-        ).unique().one()
+        row = (
+            self.session.scalars(
+                select(TaskRow)
+                .where(TaskRow.id == locked_id, TaskRow.owner_id == self.owner_id)
+                .execution_options(populate_existing=True)
+            )
+            .unique()
+            .one()
+        )
         return row.to_entity()
 
     def list_all(self) -> list[Task]:
@@ -91,10 +105,14 @@ class SqlAlchemyTaskRepository:
         return [row.to_entity() for row in rows]
 
     def update(self, task: Task) -> bool:
-        result = self.session.execute(
-            update(TaskRow)
-            .where(TaskRow.id == task.id, TaskRow.owner_id == self.owner_id)
-            .values(title=task.title, completed=task.completed)
+        # A single UPDATE without RETURNING yields a CursorResult with the row count.
+        result = cast(
+            CursorResult,
+            self.session.execute(
+                update(TaskRow)
+                .where(TaskRow.id == task.id, TaskRow.owner_id == self.owner_id)
+                .values(title=task.title, completed=task.completed)
+            ),
         )
         if result.rowcount != 1:
             return False
@@ -117,8 +135,11 @@ class SqlAlchemyTaskRepository:
         return True
 
     def delete(self, task_id: UUID) -> bool:
-        result = self.session.execute(
-            delete(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
+        result = cast(
+            CursorResult,
+            self.session.execute(
+                delete(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
+            ),
         )
         self.session.commit()
         return result.rowcount == 1

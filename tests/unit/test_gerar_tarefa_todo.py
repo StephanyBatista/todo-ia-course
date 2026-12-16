@@ -4,10 +4,8 @@ from pathlib import Path
 
 from src.adapters.http.schemas import TaskCreate
 
-
 SCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / ".agents/skills/gerar-tarefa-todo/scripts/gerar_tarefa.py"
+    Path(__file__).resolve().parents[2] / ".agents/skills/gerar-tarefa-todo/scripts/gerar_tarefa.py"
 )
 
 

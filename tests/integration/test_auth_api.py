@@ -7,7 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
-
 EMAIL = "pessoa@example.com"
 PASSWORD = "synthetic-credential-marker"
 INVALID_PAYLOAD = {"detail": "Invalid credentials payload."}
@@ -55,7 +54,9 @@ def test_login_normalizes_email_and_returns_a_signed_bearer_token_without_cachin
     assert claims["sub"] == created.json()["id"]
 
 
-def test_register_keeps_distinct_idna_domains_and_rejects_an_alias(anonymous_client: TestClient) -> None:
+def test_register_keeps_distinct_idna_domains_and_rejects_an_alias(
+    anonymous_client: TestClient,
+) -> None:
     international = anonymous_client.post(
         "/users", json={"email": "Pessoa@FAẞ.DE", "password": PASSWORD}
     )
@@ -67,11 +68,15 @@ def test_register_keeps_distinct_idna_domains_and_rejects_an_alias(anonymous_cli
     assert ascii_domain.json()["email"] == "pessoa@fass.de"
     assert international.json()["id"] != ascii_domain.json()["id"]
 
-    alias = anonymous_client.post("/users", json={"email": "pessoa@xn--fa-hia.de", "password": PASSWORD})
+    alias = anonymous_client.post(
+        "/users", json={"email": "pessoa@xn--fa-hia.de", "password": PASSWORD}
+    )
     assert alias.status_code == 409
 
 
-def test_login_accepts_the_returned_email_with_a_long_idna_label(anonymous_client: TestClient) -> None:
+def test_login_accepts_the_returned_email_with_a_long_idna_label(
+    anonymous_client: TestClient,
+) -> None:
     email = f"Pessoa@{'ß' * 32}.de"
     registered = anonymous_client.post("/users", json={"email": email, "password": PASSWORD})
     assert registered.status_code == 201
@@ -82,7 +87,9 @@ def test_login_accepts_the_returned_email_with_a_long_idna_label(anonymous_clien
     assert login.status_code == 200
 
 
-def test_login_rejects_wrong_password_and_missing_account_identically(anonymous_client: TestClient) -> None:
+def test_login_rejects_wrong_password_and_missing_account_identically(
+    anonymous_client: TestClient,
+) -> None:
     created = anonymous_client.post("/users", json={"email": EMAIL, "password": PASSWORD})
     assert created.status_code == 201
 
@@ -103,7 +110,9 @@ def test_concurrent_registration_of_same_normalized_email_creates_only_one_user(
 
     def register(email: str) -> int:
         barrier.wait()
-        return anonymous_client.post("/users", json={"email": email, "password": PASSWORD}).status_code
+        return anonymous_client.post(
+            "/users", json={"email": email, "password": PASSWORD}
+        ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         statuses = list(executor.map(register, [EMAIL, "  PESSOA@EXAMPLE.COM  "]))
@@ -140,7 +149,13 @@ def test_register_rejects_password_shorter_than_15_characters(anonymous_client: 
         {"email": EMAIL, "password": [PASSWORD]},
         {"email": EMAIL, "password": PASSWORD, "extra": PASSWORD},
     ],
-    ids=["password-too-long", "invalid-email", "non-string-email", "non-string-password", "extra-field"],
+    ids=[
+        "password-too-long",
+        "invalid-email",
+        "non-string-email",
+        "non-string-password",
+        "extra-field",
+    ],
 )
 def test_invalid_credentials_are_rejected_without_reflecting_input(
     anonymous_client: TestClient, path: str, payload: dict[str, object]
@@ -163,7 +178,9 @@ def test_invalid_credentials_are_rejected_without_reflecting_input(
 def test_malformed_credentials_json_is_rejected_without_reflecting_input(
     anonymous_client: TestClient, path: str, content: bytes
 ) -> None:
-    response = anonymous_client.post(path, content=content, headers={"Content-Type": "application/json"})
+    response = anonymous_client.post(
+        path, content=content, headers={"Content-Type": "application/json"}
+    )
     assert response.status_code == 422
     assert PASSWORD not in response.text
     assert response.json() == INVALID_PAYLOAD
@@ -173,4 +190,7 @@ def test_password_retains_surrounding_spaces(anonymous_client: TestClient) -> No
     credentials = {"email": EMAIL, "password": f"  {PASSWORD}  "}
     assert anonymous_client.post("/users", json=credentials).status_code == 201
     assert anonymous_client.post("/login", json=credentials).status_code == 200
-    assert anonymous_client.post("/login", json={"email": EMAIL, "password": PASSWORD}).status_code == 401
+    assert (
+        anonymous_client.post("/login", json={"email": EMAIL, "password": PASSWORD}).status_code
+        == 401
+    )

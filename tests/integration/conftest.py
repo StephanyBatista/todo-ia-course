@@ -12,14 +12,17 @@ from testcontainers.community.postgres import PostgresContainer
 from src.adapters.http.app import create_app
 from src.adapters.persistence.database import create_postgresql_engine
 
-
 TEST_PASSWORD = "synthetic-task-test-password"
 
 
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:
     with PostgresContainer(
-        "postgres:17", username="todo_test", password="test@:%/+$", dbname="todo_test", driver="psycopg"
+        "postgres:17",
+        username="todo_test",
+        password="test@:%/+$",
+        dbname="todo_test",
+        driver="psycopg",
     ) as postgres:
         yield postgres.get_connection_url()
 

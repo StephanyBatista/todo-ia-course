@@ -38,10 +38,10 @@ def create_app(database_url: str | None = None, *, jwt_secret: str | None = None
 
     @application.exception_handler(TaskNotFoundError)
     @application.exception_handler(StepNotFoundError)
-    async def not_found(_request: Request, error: TaskNotFoundError | StepNotFoundError) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(error)}
-        )
+    async def not_found(
+        _request: Request, error: TaskNotFoundError | StepNotFoundError
+    ) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(error)})
 
     @application.exception_handler(TaskCompletionControlledByStepsError)
     async def completion_conflict(

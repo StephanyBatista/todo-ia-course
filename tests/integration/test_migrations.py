@@ -9,13 +9,15 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from psycopg.errors import RaiseException
 from sqlalchemy import Engine, inspect, text
-from sqlalchemy.exc import DBAPIError, DataError
+from sqlalchemy.exc import DataError, DBAPIError
 
 from src.adapters.persistence.database import create_postgresql_engine
 
 
 @pytest.fixture
-def migration_database(database_engine: Engine, alembic_config: Config) -> Iterator[tuple[Engine, Config]]:
+def migration_database(
+    database_engine: Engine, alembic_config: Config
+) -> Iterator[tuple[Engine, Config]]:
     database_name = f"todo_migration_{uuid4().hex}"
     with database_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as admin:
         admin.exec_driver_sql(f"CREATE DATABASE {database_name}")
@@ -70,8 +72,12 @@ def test_alembic_0002_preserves_existing_titles_on_upgrade_and_downgrade(
 
     command.upgrade(config, "0002")
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT title FROM tasks").scalar_one() == task_title.encode("utf-8")
-        assert connection.exec_driver_sql("SELECT title FROM task_steps").scalar_one() == step_title.encode("utf-8")
+        assert connection.exec_driver_sql(
+            "SELECT title FROM tasks"
+        ).scalar_one() == task_title.encode("utf-8")
+        assert connection.exec_driver_sql(
+            "SELECT title FROM task_steps"
+        ).scalar_one() == step_title.encode("utf-8")
 
     command.downgrade(config, "0001")
     with engine.connect() as connection:
@@ -84,7 +90,7 @@ def test_alembic_0002_rolls_back_downgrade_when_step_title_contains_nul(
     migration_database: tuple[Engine, Config],
 ) -> None:
     engine, config = migration_database
-    task_title, step_title = "Café".encode("utf-8"), b"Escolher\x00"
+    task_title, step_title = "Café".encode(), b"Escolher\x00"
     command.upgrade(config, "0002")
     insert_titles(engine, task_title, step_title)
 
@@ -165,12 +171,16 @@ def test_alembic_0003_refuses_downgrade_with_data(
     with engine.begin() as connection:
         assert MigrationContext.configure(connection).get_current_revision() == "0003"
         connection.execute(
-            text("INSERT INTO users (id, email, password_hash) VALUES (:id, 'pessoa@example.com', 'test-hash')"),
+            text(
+                "INSERT INTO users (id, email, password_hash) VALUES (:id, 'pessoa@example.com', 'test-hash')"
+            ),
             {"id": owner_id},
         )
         if with_task:
             connection.execute(
-                text("INSERT INTO tasks (id, title, completed, owner_id) VALUES (:id, :title, false, :owner)"),
+                text(
+                    "INSERT INTO tasks (id, title, completed, owner_id) VALUES (:id, :title, false, :owner)"
+                ),
                 {"id": uuid4(), "title": b"Tarefa privada", "owner": owner_id},
             )
         tasks_before = connection.exec_driver_sql("SELECT * FROM tasks").all()

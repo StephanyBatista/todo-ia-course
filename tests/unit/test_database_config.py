@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from src.adapters.http.app import create_app
 from src.adapters.persistence.database import resolve_postgresql_url
 
-
 POSTGRESQL_URL = "postgresql://todo:example%40%3A%25%2F@unused.invalid/todo"
 TEST_JWT_SECRET = "12ab" * 16
 
@@ -17,12 +16,16 @@ TEST_JWT_SECRET = "12ab" * 16
     ["sqlite:///unused.db", "postgresql+psycopg2://localhost/todo", "postgresql://localhost"],
 )
 def test_resolve_postgresql_url_requires_psycopg_and_database_name(database_url: str) -> None:
-    with pytest.raises(ValueError, match="must be a PostgreSQL URL using psycopg with a database name"):
+    with pytest.raises(
+        ValueError, match="must be a PostgreSQL URL using psycopg with a database name"
+    ):
         resolve_postgresql_url(database_url)
 
 
 def test_resolve_postgresql_url_does_not_report_malformed_credentials() -> None:
-    with pytest.raises(ValueError, match=r"^TODO_DATABASE_URL is not a valid database URL\.$") as error:
+    with pytest.raises(
+        ValueError, match=r"^TODO_DATABASE_URL is not a valid database URL\.$"
+    ) as error:
         resolve_postgresql_url("postgresql://user:example-secret@localhost:invalid/todo")
     assert error.value.__suppress_context__
 
@@ -68,7 +71,9 @@ def test_create_app_configures_postgresql_at_startup_without_connecting(
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
-def test_create_app_does_not_publish_documentation(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_create_app_does_not_publish_documentation(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("TODO_JWT_SECRET", TEST_JWT_SECRET)
     with TestClient(create_app(POSTGRESQL_URL)) as client:
         assert client.get(path).status_code == 404

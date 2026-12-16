@@ -45,6 +45,22 @@ A integração FastAPI é ativada na inicialização da aplicação quando `SENT
 
 Os testes em `tests/unit/test_sentry.py` verificam a captura de erros e transações sem enviar eventos ao Sentry.
 
+## Qualidade de código e CI
+
+Antes de abrir um PR, valide o lint, a formatação e os tipos a partir da raiz do projeto:
+
+```bash
+uv sync --locked
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pyright
+uv run --locked pyright --project .agents
+```
+
+O Ruff organiza imports e formata com largura de linha de 100 caracteres. Para aplicar os ajustes automáticos, use `uv run --locked ruff check --fix .` e `uv run --locked ruff format .`. O Pyright usa o modo `standard` no Python 3.14; a segunda execução inclui os scripts em `.agents`, que o Pyright ignora por padrão por estarem em uma pasta oculta.
+
+O workflow `build` (`.github/workflows/build.yml`) roda na abertura, reabertura e atualização de PRs. Os jobs `Lint & Format`, `Type Check` e `Tests & Coverage` executam essas verificações e a suíte completa com cobertura mínima de 95%. Para bloquear o merge em caso de falha, configure os três checks como obrigatórios nas regras da branch `main` no GitHub.
+
 ## Comandos de teste
 
 ```bash

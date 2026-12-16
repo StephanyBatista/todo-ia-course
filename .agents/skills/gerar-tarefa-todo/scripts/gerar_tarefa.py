@@ -2,7 +2,6 @@ import json
 
 from faker import Faker
 
-
 # Cada modelo tem um provedor do Faker, um título e três passos relacionados.
 MODELOS = (
     (

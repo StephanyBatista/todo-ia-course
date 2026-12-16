@@ -84,4 +84,4 @@ def test_user_is_immutable_and_excludes_password_hash_from_repr() -> None:
 
     assert password_hash not in repr(user)
     with pytest.raises(FrozenInstanceError):
-        user.email = "other@example.test"
+        user.__setattr__("email", "other@example.test")

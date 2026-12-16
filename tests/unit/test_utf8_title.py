@@ -11,6 +11,7 @@ def test_utf8_title_round_trips_as_utf8_bytes(title: str) -> None:
     bind = title_type.bind_processor(postgres)
     result = title_type.result_processor(postgres, None)
 
+    assert bind is not None and result is not None
     encoded = bind(title)
     assert encoded == title.encode("utf-8")
     assert result(encoded) == title
@@ -20,13 +21,20 @@ def test_utf8_title_preserves_none() -> None:
     postgres = dialect()
     title_type = Utf8Title().dialect_impl(postgres)
 
-    assert title_type.bind_processor(postgres)(None) is None
-    assert title_type.result_processor(postgres, None)(None) is None
+    bind = title_type.bind_processor(postgres)
+    result = title_type.result_processor(postgres, None)
+
+    assert bind is not None and result is not None
+    assert bind(None) is None
+    assert result(None) is None
 
 
 def test_utf8_title_rejects_invalid_utf8_bytes() -> None:
     postgres = dialect()
     title_type = Utf8Title().dialect_impl(postgres)
 
+    result = title_type.result_processor(postgres, None)
+
+    assert result is not None
     with pytest.raises(UnicodeDecodeError):
-        title_type.result_processor(postgres, None)(b"\xff")
+        result(b"\xff")

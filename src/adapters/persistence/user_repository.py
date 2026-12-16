@@ -9,7 +9,6 @@ from src.adapters.persistence.models import Base
 from src.domain.user import User
 from src.services.auth_service import DuplicateEmailError
 
-
 _EMAIL_CONSTRAINT = "uq_users_email"
 
 
@@ -36,7 +35,10 @@ class SqlAlchemyUserRepository:
         except IntegrityError as error:
             self.session.rollback()
             cause = error.orig
-            if isinstance(cause, UniqueViolation) and cause.diag.constraint_name == _EMAIL_CONSTRAINT:
+            if (
+                isinstance(cause, UniqueViolation)
+                and cause.diag.constraint_name == _EMAIL_CONSTRAINT
+            ):
                 raise DuplicateEmailError("Email already registered.") from None
             raise
 

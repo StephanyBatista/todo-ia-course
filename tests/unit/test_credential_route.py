@@ -29,7 +29,9 @@ def credential_route_client(credential_route_app: FastAPI) -> Iterator[TestClien
         yield client
 
 
-def test_credential_route_sanitizes_json_encoding_error(credential_route_client: TestClient) -> None:
+def test_credential_route_sanitizes_json_encoding_error(
+    credential_route_client: TestClient,
+) -> None:
     marker = b"synthetic-credential-marker"
     response = credential_route_client.post(
         "/credentials",
