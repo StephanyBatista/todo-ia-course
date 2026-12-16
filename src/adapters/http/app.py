@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from os import getenv
 from secrets import token_hex
 
@@ -30,18 +30,18 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        engine = create_postgresql_engine(database_url)
-        try:
+        async with AsyncExitStack() as resources:
+            engine = create_postgresql_engine(database_url)
+            resources.push_async_callback(run_in_threadpool, engine.dispose)
             application.state.jwt_codec = JwtTokenCodec(resolve_jwt_secret(jwt_secret))
             hasher = Argon2PasswordHasher()
             application.state.password_hasher = hasher
             application.state.dummy_hash = hasher.hash(token_hex(32))
             application.state.session_factory = sessionmaker(bind=engine)
-            store = (
-                object_store
-                if object_store is not None
-                else await run_in_threadpool(create_s3_store)
-            )
+            store = object_store
+            if store is None:
+                store = await run_in_threadpool(create_s3_store)
+                resources.push_async_callback(run_in_threadpool, store.close)
             application.state.object_store = store
             outbox = AttachmentOutbox(application.state.session_factory, store)
             application.state.attachment_outbox = outbox
@@ -51,8 +51,6 @@ def create_app(
                     yield
                 finally:
                     workers.cancel_scope.cancel()
-        finally:
-            await run_in_threadpool(engine.dispose)
 
     application = FastAPI(
         title="Todo List", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None

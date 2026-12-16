@@ -9,7 +9,7 @@ from uuid import UUID
 import anyio
 import pytest
 from anyio.lowlevel import checkpoint
-from fastapi import Request
+from fastapi import HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Message
 
@@ -24,14 +24,16 @@ PART = b'--part\r\nContent-Disposition: form-data; name="files"; filename="caf\x
 END = b"\r\n--part--\r\n"
 
 
-def request_for(chunks: Iterable[bytes]) -> Request:
+def request_for(
+    chunks: Iterable[bytes], content_type: bytes = b"multipart/form-data; boundary=part"
+) -> Request:
     stream = iter(chunks)
 
     async def receive() -> Message:
         data = next(stream, b"")
         return {"type": "http.request", "body": data, "more_body": bool(data)}
 
-    headers = [(b"content-type", b"multipart/form-data; boundary=part")]
+    headers = [(b"content-type", content_type)]
     return Request({"type": "http", "headers": headers}, receive)
 
 
@@ -86,6 +88,19 @@ def test_disposition_parameters_must_be_unique_outside_quotes() -> None:
     asyncio.run(check())
 
 
+def test_boundary_must_be_unique_outside_quotes() -> None:
+    async def check() -> None:
+        quoted = b'multipart/form-data; note="a; boundary=other"; boundary="part"'
+        async with asynccontextmanager(read_uploads)(request_for([PART, END], quoted)) as uploads:
+            assert uploads[0].name == "café"
+
+        duplicate = b"multipart/form-data; boundary=other; boundary=part"
+        with pytest.raises(InvalidAttachmentError):
+            await anext(read_uploads(request_for([PART, END], duplicate)))
+
+    asyncio.run(check())
+
+
 def test_total_limit_counts_envelope_and_stops_reading() -> None:
     def chunks() -> Iterable[bytes]:
         data = b"x" * 1_000_000
@@ -98,8 +113,10 @@ def test_total_limit_counts_envelope_and_stops_reading() -> None:
         pytest.fail("Request stream consumed past total size limit")
 
     async def check() -> None:
-        with pytest.raises(AttachmentSizeLimitError):
+        with pytest.raises(HTTPException) as exc:
             await anext(read_uploads(request_for(chunks())))
+        assert exc.value.status_code == 413
+        assert exc.value.detail == "The request cannot exceed 100065536 bytes."
 
     asyncio.run(check())
 

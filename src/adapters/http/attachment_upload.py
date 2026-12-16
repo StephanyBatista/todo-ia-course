@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from typing import BinaryIO, cast
 
 import anyio
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from python_multipart import MultipartParser
 from python_multipart.exceptions import FormParserError
@@ -21,6 +21,16 @@ from src.domain.attachment import (
 from src.services.attachment_service import Upload
 
 _MAX_BODY_SIZE = MAX_ATTACHMENTS_PER_TASK * MAX_ATTACHMENT_SIZE + 65_536
+
+
+def _parameter_names(header: bytes) -> list[bytes]:
+    # parse_options_header keeps only the last value of each key. Count before normalization,
+    # ignoring semicolons and escaped quotes inside quoted values.
+    raw = header.replace(b'\\"', b"")
+    if raw.count(b'"') % 2:
+        raise InvalidAttachmentError()
+    parameters = re.sub(rb'"[^"]*"', b'""', raw).split(b";")[1:]
+    return [part.partition(b"=")[0].strip().lower() for part in parameters]
 
 
 class _MultipartUploads:
@@ -51,13 +61,10 @@ class _MultipartUploads:
             raise AttachmentCountLimitError()
         if self.disposition is None:
             raise InvalidAttachmentError()
-        # parse_options_header strips Windows paths and keeps only the last value of each key.
-        raw = self.disposition.replace(b'\\"', b"")
-        if b"\\" in raw or raw.count(b'"') % 2:
+        # Reject Windows paths before parse_options_header strips them.
+        if b"\\" in self.disposition.replace(b'\\"', b""):
             raise InvalidAttachmentError()
-        # Ignore semicolons inside quoted values when checking for duplicate parameters.
-        parameters = re.sub(rb'"[^"]*"', b'""', raw).split(b";")[1:]
-        keys = [part.partition(b"=")[0].strip().lower() for part in parameters]
+        keys = _parameter_names(self.disposition)
         if keys.count(b"name") != 1 or keys.count(b"filename") != 1:
             raise InvalidAttachmentError()
         disposition, options = parse_options_header(self.disposition)
@@ -87,7 +94,13 @@ class _MultipartUploads:
         self.complete = True
 
     async def parse(self, request: Request) -> list[Upload]:
-        media_type, options = parse_options_header(request.headers.get("content-type"))
+        content_types = request.headers.getlist("content-type")
+        if len(content_types) != 1:
+            raise InvalidAttachmentError()
+        content_type = content_types[0].encode("latin-1")
+        if _parameter_names(content_type).count(b"boundary") != 1:
+            raise InvalidAttachmentError()
+        media_type, options = parse_options_header(content_type)
         if media_type != b"multipart/form-data" or not options.get(b"boundary"):
             raise InvalidAttachmentError()
         parser = MultipartParser(
@@ -106,7 +119,10 @@ class _MultipartUploads:
         async for chunk in request.stream():
             received += len(chunk)
             if received > _MAX_BODY_SIZE:
-                raise AttachmentSizeLimitError()
+                raise HTTPException(
+                    status.HTTP_413_CONTENT_TOO_LARGE,
+                    f"The request cannot exceed {_MAX_BODY_SIZE} bytes.",
+                )
             await run_in_threadpool(parser.write, chunk)
         parser.finalize()
         # finalize() alone does not reject a missing closing boundary.

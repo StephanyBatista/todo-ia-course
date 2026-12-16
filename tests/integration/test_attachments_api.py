@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 from time import monotonic, sleep
 from typing import Any
 from uuid import UUID, uuid4
@@ -49,7 +49,8 @@ def test_pdf_lifecycle(client: TestClient, path: str, s3_client: Any, bucket_nam
     assert item == {"id": str(UUID(item["id"])), "name": name, "size": len(payload)}
     listed = client.get(path)
     assert listed.status_code == 200 and listed.json() == [item]
-    assert s3_client.get_object(Bucket=bucket_name, Key=item["id"])["Body"].read() == payload
+    object_key = f"attachments/{item['id']}"
+    assert s3_client.get_object(Bucket=bucket_name, Key=object_key)["Body"].read() == payload
 
     url = path + "/" + item["id"]
     response = client.get(url)
@@ -77,7 +78,7 @@ def test_delete_task(client: TestClient, path: str, s3_client: Any, bucket_name:
     assert client.delete(path.removesuffix("/attachments")).status_code == 204
     assert client.get(path).status_code == 404
     [remaining] = s3_client.list_objects_v2(Bucket=bucket_name)["Contents"]
-    assert remaining["Key"] == kept["id"]
+    assert remaining["Key"] == f"attachments/{kept['id']}"
     assert client.get(other + "/" + kept["id"]).content == b"data"
 
 
@@ -185,6 +186,24 @@ def test_invalid_or_truncated_multipart(
     assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
 
 
+@pytest.mark.parametrize(
+    "content_types",
+    [
+        ["multipart/form-data; boundary=part", "multipart/form-data; boundary=private"],
+        ['multipart/form-data; Boundary = "private"; boundary=part'],
+    ],
+    ids=["duplicate-header", "conflicting-boundaries"],
+)
+def test_ambiguous_content_type_does_not_publish(
+    client: TestClient, path: str, content_types: list[str], s3_client: Any, bucket_name: str
+) -> None:
+    headers = [("Content-Type", value) for value in content_types]
+    response = client.post(path, headers=headers, content=PART + b"private" + END)
+    assert response.status_code == 422 and "private" not in response.text
+    assert client.get(path).json() == []
+    assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+
+
 def test_validation_before_lookup_without_echo(client: TestClient) -> None:
     path = f"/tasks/{uuid4()}/attachments"
     for response in [
@@ -283,6 +302,63 @@ def test_delete_prioritizes_published_objects_over_due_reservations(
     if residual:
         assert after["Contents"][0]["Key"] == before["Contents"][0]["Key"]
     assert AttachmentOutbox(sessionmaker(database_engine), object_store).drain() == backlog
+    assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+
+
+@pytest.mark.parametrize(
+    "cascade,stalled",
+    [(False, False), (True, False), (False, True)],
+    ids=["attachment", "task", "stalled-worker"],
+)
+def test_delete_waits_for_competing_cleanup_with_a_timeout(
+    client: TestClient,
+    path: str,
+    database_engine: Engine,
+    s3_client: Any,
+    bucket_name: str,
+    object_store: S3ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+    cascade: bool,
+    stalled: bool,
+) -> None:
+    [item] = attach(client, path)
+    url = path.removesuffix("/attachments") if cascade else path + "/" + item["id"]
+    outbox = AttachmentOutbox(sessionmaker(database_engine), object_store)
+    committed, deleting, release = Event(), Event(), Event()
+    delete = s3_client.delete_object
+
+    def gated_delete(**kwargs: Any) -> None:
+        deleting.set()
+        assert release.wait(10)
+        delete(**kwargs)
+
+    def periodic_drain() -> int:
+        assert committed.wait(5)
+        return outbox.drain()
+
+    def after_commit(_session: Session) -> None:
+        committed.set()
+        assert deleting.wait(5)  # Give the periodic drain the lock before immediate cleanup.
+
+    monkeypatch.setattr(s3_client, "delete_object", gated_delete)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        worker = executor.submit(periodic_drain)
+        event.listen(Session, "after_commit", after_commit, once=True)
+        try:
+            response = executor.submit(client.delete, url)
+            assert deleting.wait(5)
+            with pytest.raises(TimeoutError):
+                response.result(timeout=0.25)
+            if stalled:
+                assert response.result(timeout=6).status_code == 204
+            assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 1
+        finally:
+            release.set()
+            event.remove(Session, "after_commit", after_commit)
+        if not stalled:
+            assert response.result(timeout=5).status_code == 204
+            assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
+        assert worker.result(timeout=5) == 1
     assert s3_client.list_objects_v2(Bucket=bucket_name)["KeyCount"] == 0
 
 
@@ -466,7 +542,9 @@ def test_last_slot_race(
     assert AttachmentOutbox(sessionmaker(database_engine), object_store).drain() == 1
     objects = s3_client.list_objects_v2(Bucket=bucket_name)
     assert objects["KeyCount"] == 10
-    assert {obj["Key"] for obj in objects["Contents"]} == {item["id"] for item in items}
+    assert {obj["Key"] for obj in objects["Contents"]} == {
+        f"attachments/{item['id']}" for item in items
+    }
 
 
 @pytest.mark.parametrize("cascade", [False, True])

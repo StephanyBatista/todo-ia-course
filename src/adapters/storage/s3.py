@@ -1,5 +1,6 @@
 import os
 from contextlib import closing
+from io import BytesIO
 from typing import Any, BinaryIO
 from uuid import UUID
 
@@ -16,23 +17,37 @@ _COMPOSE_ENDPOINT = "http://127.0.0.1:9000"
 _SDK_ERRORS = (BotoCoreError, ClientError, OSError, SSLError, RuntimeError)
 
 
+def _object_key(key: UUID) -> str:
+    return f"attachments/{key}"
+
+
 class S3ObjectStore:
     def __init__(self, client: Any, bucket: str) -> None:
         self._client = client
         self._bucket = bucket
 
+    def close(self) -> None:
+        self._client.close()
+
     def put(self, key: UUID, stream: BinaryIO) -> None:
         try:
-            self._client.put_object(Bucket=self._bucket, Key=str(key), Body=stream)
+            self._client.put_object(Bucket=self._bucket, Key=_object_key(key), Body=stream)
         except _SDK_ERRORS:
             raise AttachmentStorageError() from None
 
     def get(self, key: UUID) -> bytes:
         try:
-            response = self._client.get_object(Bucket=self._bucket, Key=str(key))
+            response = self._client.get_object(Bucket=self._bucket, Key=_object_key(key))
             with closing(response["Body"]) as body:
-                payload = body.read(MAX_ATTACHMENT_SIZE + 1)
-        except _SDK_ERRORS:
+                # Botocore validates the checksum on the first empty sized read.
+                buffer = BytesIO()
+                while buffer.tell() <= MAX_ATTACHMENT_SIZE:
+                    chunk = body.read(MAX_ATTACHMENT_SIZE + 1 - buffer.tell())
+                    if not chunk:
+                        break
+                    buffer.write(chunk)
+                payload = buffer.getvalue()
+        except (ValueError, *_SDK_ERRORS):  # Includes malformed base64 checksum headers.
             raise AttachmentStorageError() from None
         if len(payload) > MAX_ATTACHMENT_SIZE or len(payload) != response.get(
             "ContentLength", len(payload)
@@ -42,7 +57,7 @@ class S3ObjectStore:
 
     def delete(self, key: UUID) -> None:
         try:
-            self._client.delete_object(Bucket=self._bucket, Key=str(key))
+            self._client.delete_object(Bucket=self._bucket, Key=_object_key(key))
         except _SDK_ERRORS:
             raise AttachmentStorageError() from None
 

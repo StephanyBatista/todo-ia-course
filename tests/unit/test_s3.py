@@ -4,6 +4,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from botocore.httpchecksum import Crc32Checksum, StreamingChecksumBody
 from botocore.response import StreamingBody
 from urllib3.exceptions import SSLError
 
@@ -43,7 +44,7 @@ def test_s3_configuration(monkeypatch: pytest.MonkeyPatch, local: bool) -> None:
     sdk.create_bucket.assert_not_called()
     key = uuid4()
     store.delete(key)
-    sdk.delete_object.assert_called_once_with(Bucket=BUCKET, Key=str(key))
+    sdk.delete_object.assert_called_once_with(Bucket=BUCKET, Key=f"attachments/{key}")
     assert client.call_args.args == ("s3",)
     kwargs = client.call_args.kwargs
     assert kwargs["region_name"] == "us-east-1"
@@ -133,7 +134,7 @@ def test_s3_delete_translates_expired_role_refresh() -> None:
 
 class DownloadBody(BytesIO):
     def read(self, size: int | None = -1) -> bytes:
-        assert size == 10_000_001
+        assert size is not None and 0 < size <= 10_000_001 - self.tell()
         return super().read(size)
 
 
@@ -156,6 +157,28 @@ def test_s3_get_is_bounded_and_closes_body(size: int, content_length: int, valid
         with pytest.raises(AttachmentStorageError):
             store.get(key)
     assert body.closed
+
+
+@pytest.mark.parametrize(
+    "checksum,valid",
+    [("y/Q5Jg==", True), ("AAAAAA==", False), ("AAAAAA", False)],
+    ids=["matching", "mismatched", "malformed"],
+)
+def test_s3_get_verifies_checksum_before_returning_bytes(checksum: str, valid: bool) -> None:
+    raw_body = BytesIO(b"123456789")
+    body = StreamingChecksumBody(raw_body, 9, Crc32Checksum(), checksum)
+    sdk = Mock()
+    sdk.get_object.return_value = {"Body": body, "ContentLength": 9}
+    store = S3ObjectStore(sdk, BUCKET)
+
+    if valid:
+        assert store.get(uuid4()) == b"123456789"
+    else:
+        with pytest.raises(AttachmentStorageError) as exc:
+            store.get(uuid4())
+        assert str(exc.value) == "Attachment storage is unavailable."
+        assert checksum not in "".join(traceback.format_exception(exc.value))
+    assert raw_body.closed
 
 
 @pytest.mark.parametrize("error_type", [OSError, SSLError], ids=["io", "tls"])

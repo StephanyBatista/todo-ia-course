@@ -15,10 +15,11 @@ def test_private_roundtrip(s3_client: Any, bucket_name: str, object_store: S3Obj
     object_store.put(key, BytesIO(payload))
 
     assert object_store.get(key) == payload
-    assert s3_client.get_object(Bucket=bucket_name, Key=str(key))["Body"].read() == payload
+    object_key = f"attachments/{key}"
+    assert s3_client.get_object(Bucket=bucket_name, Key=object_key)["Body"].read() == payload
     endpoint = s3_client.meta.endpoint_url
     with pytest.raises(HTTPError) as exc:
-        build_opener(ProxyHandler({})).open(f"{endpoint}/{bucket_name}/{key}", timeout=5)
+        build_opener(ProxyHandler({})).open(f"{endpoint}/{bucket_name}/{object_key}", timeout=5)
     with exc.value as response:
         assert response.code == 403
 

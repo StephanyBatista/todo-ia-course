@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import DateTime, func, select
+from sqlalchemy import DateTime, func, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from src.adapters.persistence.models import Base
@@ -30,7 +30,7 @@ class AttachmentOutbox:
             .where(AttachmentOutboxRow.due_at <= func.now())
             .order_by(AttachmentOutboxRow.due_at, AttachmentOutboxRow.id)
             .limit(1)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=only_ids is None)
         )
         if task_id is not None:
             next_due = next_due.where(AttachmentOutboxRow.task_id == task_id)
@@ -43,6 +43,9 @@ class AttachmentOutbox:
         resolved = 0
         for _ in range(attempts):
             with self.session_factory() as session, session.begin():
+                if only_ids is not None:
+                    # A worker may already be deleting one of the just-committed objects.
+                    session.execute(text("SET LOCAL lock_timeout = '3s'"))
                 intent = session.scalar(next_due)
                 if intent is None:
                     break
