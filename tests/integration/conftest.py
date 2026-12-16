@@ -67,8 +67,12 @@ def clean_tables(database_engine: Engine) -> Iterator[None]:
 
 
 @pytest.fixture
-def anonymous_client(database_url: str, jwt_secret: str) -> Iterator[TestClient]:
-    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as test_client:
+def anonymous_client(
+    database_url: str, jwt_secret: str, object_store: S3ObjectStore
+) -> Iterator[TestClient]:
+    with TestClient(
+        create_app(database_url, jwt_secret=jwt_secret, object_store=object_store)
+    ) as test_client:
         yield test_client
 
 
@@ -91,10 +95,13 @@ def account_factory() -> Callable[[TestClient, str], tuple[UUID, dict[str, str]]
 @pytest.fixture
 def client(
     database_url: str,
+    object_store: S3ObjectStore,
     jwt_secret: str,
     account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
 ) -> Iterator[TestClient]:
-    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as test_client:
+    with TestClient(
+        create_app(database_url, jwt_secret=jwt_secret, object_store=object_store)
+    ) as test_client:
         _, headers = account_factory(test_client, "tasks@example.com")
         test_client.headers.update(headers)
         yield test_client

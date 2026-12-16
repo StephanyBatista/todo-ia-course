@@ -3,20 +3,31 @@ from contextlib import asynccontextmanager
 from os import getenv
 from secrets import token_hex
 
+import anyio
 import sentry_sdk
 from fastapi import FastAPI, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import sessionmaker
 
-from src.adapters.http import auth_routes, routes
+from src.adapters.http import attachment_routes, auth_routes, routes
+from src.adapters.http.attachment_cleanup import run_cleanup
+from src.adapters.persistence.attachment_outbox import AttachmentOutbox
 from src.adapters.persistence.database import create_postgresql_engine
 from src.adapters.security.jwt_tokens import JwtTokenCodec, resolve_jwt_secret
 from src.adapters.security.passwords import Argon2PasswordHasher
+from src.adapters.storage.s3 import create_s3_store
 from src.domain.task import StepNotFoundError, TaskCompletionControlledByStepsError
+from src.services.attachment_service import ObjectStore
 from src.services.task_service import TaskNotFoundError
 
 
-def create_app(database_url: str | None = None, *, jwt_secret: str | None = None) -> FastAPI:
+def create_app(
+    database_url: str | None = None,
+    *,
+    jwt_secret: str | None = None,
+    object_store: ObjectStore | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         engine = create_postgresql_engine(database_url)
@@ -26,15 +37,29 @@ def create_app(database_url: str | None = None, *, jwt_secret: str | None = None
             application.state.password_hasher = hasher
             application.state.dummy_hash = hasher.hash(token_hex(32))
             application.state.session_factory = sessionmaker(bind=engine)
-            yield
+            store = (
+                object_store
+                if object_store is not None
+                else await run_in_threadpool(create_s3_store)
+            )
+            application.state.object_store = store
+            outbox = AttachmentOutbox(application.state.session_factory, store)
+            application.state.attachment_outbox = outbox
+            async with anyio.create_task_group() as workers:
+                workers.start_soon(run_cleanup, outbox)
+                try:
+                    yield
+                finally:
+                    workers.cancel_scope.cancel()
         finally:
-            engine.dispose()
+            await run_in_threadpool(engine.dispose)
 
     application = FastAPI(
         title="Todo List", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
     application.include_router(auth_routes.router)
     application.include_router(routes.router)
+    application.include_router(attachment_routes.router)
 
     @application.exception_handler(TaskNotFoundError)
     @application.exception_handler(StepNotFoundError)
