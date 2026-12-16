@@ -4,6 +4,8 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from botocore.response import StreamingBody
+from urllib3.exceptions import SSLError
 
 from src.adapters.storage.s3 import S3ObjectStore, create_s3_store, initialize_local_bucket
 from src.services.attachment_service import AttachmentStorageError
@@ -117,6 +119,18 @@ def test_s3_errors(operation: str) -> None:
     assert SDK_DETAIL not in "".join(traceback.format_exception(exc.value))
 
 
+def test_s3_delete_translates_expired_role_refresh() -> None:
+    detail = "Credentials were refreshed, but the refreshed credentials are still expired."
+    sdk = Mock()
+    sdk.delete_object.side_effect = RuntimeError(detail)
+
+    with pytest.raises(AttachmentStorageError) as exc:
+        S3ObjectStore(sdk, BUCKET).delete(uuid4())
+
+    assert str(exc.value) == "Attachment storage is unavailable."
+    assert detail not in "".join(traceback.format_exception(exc.value))
+
+
 class DownloadBody(BytesIO):
     def read(self, size: int | None = -1) -> bytes:
         assert size == 10_000_001
@@ -144,20 +158,23 @@ def test_s3_get_is_bounded_and_closes_body(size: int, content_length: int, valid
     assert body.closed
 
 
-def test_s3_get_closes_body_on_read_failure() -> None:
+@pytest.mark.parametrize("error_type", [OSError, SSLError], ids=["io", "tls"])
+def test_s3_get_closes_body_on_read_failure(error_type: type[Exception]) -> None:
     class BrokenBody(BytesIO):
         def read(self, size: int | None = -1) -> bytes:
-            raise OSError(SDK_DETAIL)
+            raise error_type(SDK_DETAIL)
 
-    body = BrokenBody(b"payload")
+    raw_body = BrokenBody(b"payload")
     sdk = Mock()
-    sdk.get_object.return_value = {"Body": body, "ContentLength": 7}
+    sdk.get_object.return_value = {"Body": StreamingBody(raw_body, 7), "ContentLength": 7}
 
     with pytest.raises(AttachmentStorageError) as exc:
         S3ObjectStore(sdk, BUCKET).get(uuid4())
 
-    assert SDK_DETAIL not in "".join(traceback.format_exception(exc.value))
-    assert body.closed
+    assert str(exc.value) == "Attachment storage is unavailable."
+    formatted = "".join(traceback.format_exception(exc.value))
+    assert all(detail not in formatted for detail in SDK_DETAIL.split())
+    assert raw_body.closed
 
 
 @pytest.mark.usefixtures("s3_env")

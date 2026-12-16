@@ -6,12 +6,14 @@ from uuid import UUID
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from urllib3.exceptions import SSLError
 
 from src.domain.attachment import MAX_ATTACHMENT_SIZE
 from src.services.attachment_service import AttachmentStorageError
 
 _COMPOSE_ENDPOINT = "http://127.0.0.1:9000"
-_SDK_ERRORS = (BotoCoreError, ClientError, OSError)
+# Botocore can pass through TLS read errors and raise RuntimeError on expired credential refresh.
+_SDK_ERRORS = (BotoCoreError, ClientError, OSError, SSLError, RuntimeError)
 
 
 class S3ObjectStore:
