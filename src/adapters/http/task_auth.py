@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -55,6 +56,12 @@ class ProtectedTaskRoute(APIRoute):
             request.state.user_id = user_id
             try:
                 return await handle_request(request)
+            except RequestValidationError:
+                # Validation errors can include the entire payload, not just the invalid field.
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid task request.",
+                ) from None
             except StarletteHTTPException as error:
                 # FastAPI wraps an invalid JSON encoding in an HTTP 400.
                 if error.status_code == status.HTTP_400_BAD_REQUEST and isinstance(

@@ -29,6 +29,12 @@ Mantenha `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` de acordo com `TOD
 
 A documentação interativa e o esquema OpenAPI não são publicados pela API (`/docs`, `/redoc` e `/openapi.json` desabilitados).
 
+### Prazos das tarefas
+
+- `POST /tasks` aceita `due_at` opcional com data e hora ISO 8601 e `Z` ou offset explícito. Por exemplo, `2026-07-20T15:00:00-03:00` é devolvido como `2026-07-20T18:00:00Z`. Omitir ou enviar `null` cria uma tarefa sem prazo. Prazos no passado são permitidos. Data sem hora, horário sem fuso e timestamp numérico retornam `422`; erros de validação de tarefas não repetem dados recebidos.
+- No `PATCH /tasks/{task_id}`, omita `due_at` para manter o prazo, envie `null` para removê-lo ou envie um novo instante para substituí-lo. Tarefas com passos também podem ter o prazo editado, mas enviar `completed` nelas continua retornando `409` sem salvar nenhuma alteração. Concluir ou reabrir uma tarefa mantém seu prazo.
+- Toda resposta de tarefa inclui `due_at` em UTC ou `null`. `GET /tasks` lista pendentes antes das concluídas. Dentro de cada grupo, lista por prazo crescente, com tarefas sem prazo ao final e UUID crescente como desempate. Essa ordem substitui a ordenação anterior, que usava apenas o UUID. A API não calcula status: para mostrar uma pendência atrasada, compare seu prazo ao instante atual; para mostrar o que vence hoje, compare as datas no fuso escolhido pelo usuário.
+
 ## Migrations e deploy/CI
 
 A API exige `TODO_DATABASE_URL` e `TODO_JWT_SECRET` explícitas e validadas ao iniciar e não cria tabelas. Antes de iniciar ou atualizar a aplicação em outro ambiente, injete a URL, as credenciais do PostgreSQL de destino e a chave JWT pelo ambiente/gerenciador de segredos. Execute `uv run alembic upgrade head` em uma única etapa separada do deploy, não em cada réplica. A CLI do Alembic não lê `.env` por conta própria. As revisões ficam em `migrations/versions/` e são a fonte do DDL. Arquivos SQLite antigos não são lidos, importados nem removidos.
@@ -38,6 +44,8 @@ Use HTTPS fora do desenvolvimento local. Antes de expor a API publicamente, conf
 A revisão `0002` guarda os títulos de tarefas e passos em `BYTEA` com UTF-8 para preservar `U+0000`. O downgrade para `0001` é reversível para títulos representáveis em `VARCHAR(200)`. Se algum título contiver `U+0000`, o PostgreSQL aborta o downgrade inteiro sem modificar os títulos nem a versão do esquema.
 
 A revisão `0003` exige um dono para cada tarefa. O upgrade a partir de `0002` recusa um banco com tarefas antigas sem dono: não atribui donos nem exclui dados. O downgrade de `0003` para `0002` só é permitido sem tarefas nem contas, para não tornar tarefas privadas compartilhadas nem apagar credenciais. Se uma dessas verificações falhar, a transação é abortada sem mudar dados, esquema ou versão. Preserve os dados e avalie o destino deles separadamente antes de tentar outra migração; não automatize a exclusão para contornar a recusa.
+
+A revisão `0004` adiciona `tasks.due_at` como `timestamptz` anulável. Tarefas existentes ficam sem prazo. O downgrade para `0003` preserva tarefas, passos e contas, mas elimina os prazos armazenados.
 
 ## Observabilidade com Sentry
 

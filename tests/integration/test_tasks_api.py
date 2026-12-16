@@ -23,6 +23,7 @@ def test_crud_endpoints(client: TestClient) -> None:
         "title": "Comprar pão",
         "completed": False,
         "steps": [],
+        "due_at": None,
     }
     path = created.headers["location"]
     assert path == f"/tasks/{task['id']}"
@@ -46,6 +47,70 @@ def test_crud_endpoints(client: TestClient) -> None:
     assert deleted.content == b""
     assert client.get(path).status_code == 404
     assert client.get("/tasks").json() == []
+
+
+def test_due_at_lifecycle(client: TestClient) -> None:
+    created = client.post("/tasks", json={"title": "Ler", "due_at": "2026-07-20T15:00:00-03:00"})
+    assert created.status_code == 201
+    assert created.json()["due_at"] == "2026-07-20T18:00:00Z"
+    path = created.headers["location"]
+    still_dated = client.post(
+        "/tasks", json={"title": "Revisar", "due_at": "2026-07-20T19:00:00Z"}
+    ).json()
+    undated = client.post("/tasks", json={"title": "Guardar", "due_at": None}).json()
+    assert undated["due_at"] is None
+    assert client.get("/tasks").json() == [created.json(), still_dated, undated]
+
+    renamed = client.patch(path, json={"title": "Reler"})
+    assert renamed.json()["due_at"] == "2026-07-20T18:00:00Z"
+    completed = client.patch(path, json={"completed": True})
+    assert completed.json() == {**renamed.json(), "completed": True}
+    assert client.get("/tasks").json() == [still_dated, undated, completed.json()]
+
+    reopened = client.patch(path, json={"completed": False, "due_at": "2001-07-20T23:30:00-03:00"})
+    assert reopened.json() == {**renamed.json(), "due_at": "2001-07-21T02:30:00Z"}
+    assert client.get("/tasks").json() == [reopened.json(), still_dated, undated]
+
+    cleared = client.patch(path, json={"due_at": None})
+    assert cleared.status_code == 200
+    assert cleared.json() == {**reopened.json(), "due_at": None}
+    assert client.get(path).json() == cleared.json()
+    expected = [still_dated, *sorted([cleared.json(), undated], key=lambda task: task["id"])]
+    assert client.get("/tasks").json() == expected
+    assert client.get("/tasks").json() == expected
+
+
+@pytest.mark.parametrize(
+    "due_at",
+    [
+        "2026-07-20",
+        "2026-07-20T15:00:00",
+        "2026-02-30T15:00:00Z",
+        1234567890,
+        "1234567890",
+        "0001-01-01T00:00:00+02:00",
+    ],
+)
+def test_invalid_due_at(client: TestClient, due_at: str | int) -> None:
+    created = client.post("/tasks", json={"title": "Ler"})
+    path = created.headers["location"]
+    for response in (
+        client.post("/tasks", json={"title": "Não salvar", "due_at": due_at}),
+        client.patch(path, json={"title": "Não salvar", "due_at": due_at}),
+    ):
+        assert response.status_code == 422
+        assert str(due_at) not in response.text
+    assert client.get("/tasks").json() == [created.json()]
+
+
+def test_patch_validation_does_not_echo_a_valid_due_at(client: TestClient) -> None:
+    created = client.post("/tasks", json={"title": "Ler"})
+    path = created.headers["location"]
+    deadline = "2026-07-20T18:00:00Z"
+    response = client.patch(path, json={"completed": None, "due_at": deadline})
+    assert response.status_code == 422
+    assert deadline not in response.text
+    assert client.get(path).json() == created.json()
 
 
 def test_task_and_step_titles_with_nul_survive_create_and_rename(client: TestClient) -> None:
@@ -96,7 +161,9 @@ def test_changes_survive_app_restart(
         created = client.post("/tasks", json={"title": "Antes"})
         assert created.status_code == 201
         path = created.headers["location"]
-        updated = client.patch(path, json={"title": "Depois", "completed": True})
+        updated = client.patch(
+            path, json={"title": "Depois", "completed": True, "due_at": "2026-07-20T18:00:00Z"}
+        )
         assert updated.status_code == 200
 
     with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
@@ -107,6 +174,7 @@ def test_changes_survive_app_restart(
             "title": "Depois",
             "completed": True,
             "steps": [],
+            "due_at": "2026-07-20T18:00:00Z",
         }
 
 
@@ -177,13 +245,18 @@ def test_task_with_steps_rejects_manual_completion_but_can_be_renamed(client: Te
     created = client.post("/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]})
     path = created.headers["location"]
 
-    conflict = client.patch(path, json={"title": "Não salvar", "completed": True})
+    deadline = "2026-07-20T18:00:00Z"
+    scheduled = client.patch(path, json={"due_at": deadline})
+    assert scheduled.status_code == 200
+    assert scheduled.json() == {**created.json(), "due_at": deadline}
+
+    conflict = client.patch(path, json={"title": "Não salvar", "completed": True, "due_at": None})
     assert conflict.status_code == 409
-    assert client.get(path).json() == created.json()
+    assert client.get(path).json() == scheduled.json()
 
     renamed = client.patch(path, json={"title": "Reler"})
     assert renamed.status_code == 200
-    assert renamed.json() == {**created.json(), "title": "Reler"}
+    assert renamed.json() == {**scheduled.json(), "title": "Reler"}
 
 
 def test_step_update_returns_404_if_task_or_its_step_does_not_exist(client: TestClient) -> None:

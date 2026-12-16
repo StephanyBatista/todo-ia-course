@@ -1,13 +1,47 @@
+import re
+from datetime import UTC, datetime
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from src.domain.title import MAX_TITLE_LENGTH
 
 Title = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TITLE_LENGTH)
+]
+
+
+_ISO_DATETIME_PREFIX = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt]")
+
+
+def _require_iso_datetime(value: object) -> str:
+    # AwareDatetime alone also accepts numeric timestamps, even as strings.
+    if not isinstance(value, str) or not _ISO_DATETIME_PREFIX.match(value):
+        raise ValueError("A deadline must be an ISO 8601 date and time with an explicit offset.")
+    return value
+
+
+def _deadline_in_utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("The deadline is out of range in UTC.") from None
+
+
+Deadline = Annotated[
+    AwareDatetime, BeforeValidator(_require_iso_datetime), AfterValidator(_deadline_in_utc)
 ]
 
 
@@ -22,6 +56,7 @@ class TaskCreate(BaseModel):
 
     title: Title
     steps: list[StepCreate] = Field(default_factory=list)
+    due_at: Deadline | None = None
 
 
 class TaskUpdate(BaseModel):
@@ -29,13 +64,14 @@ class TaskUpdate(BaseModel):
 
     title: Title | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     completed: StrictBool | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    due_at: Deadline | None = None
 
     @model_validator(mode="after")
     def validate_changes(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("Provide at least one field to update.")
         for field in self.model_fields_set:
-            if getattr(self, field) is None:
+            if field != "due_at" and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null.")
         return self
 
@@ -57,3 +93,4 @@ class TaskResponse(BaseModel):
     title: str
     completed: bool
     steps: list[StepResponse]
+    due_at: datetime | None

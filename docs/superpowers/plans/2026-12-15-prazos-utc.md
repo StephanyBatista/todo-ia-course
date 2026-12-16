@@ -35,17 +35,17 @@
 - [ ] Escrever `test_task_normalizes_due_at`, `test_service_updates_due_at` e `test_invalid_deadline_is_atomic` com o repositório em memória. Incluir conclusão manual, conclusão/reabertura por passo e conflito `TaskCompletionControlledByStepsError` ao combinar prazo e conclusão manual com passos. Asserções centrais:
 
 ```python
-past = datetime.fromisoformat('2001-07-20T23:30:00-03:00')
-task = service.create(title='Ler', due_at=past)
+past = datetime.fromisoformat("2001-07-20T23:30:00-03:00")
+task = service.create(title="Ler", due_at=past)
 assert task.due_at is not None and task.due_at.tzinfo is UTC
-assert task.due_at.isoformat() == '2001-07-21T02:30:00+00:00'
-assert service.update(task.id, title='Reler').due_at == past
+assert task.due_at.isoformat() == "2001-07-21T02:30:00+00:00"
+assert service.update(task.id, title="Reler").due_at == past
 assert service.update(task.id, completed=True).due_at == past
 assert service.update(task.id, due_at=None).due_at is None
 assert service.update(task.id, due_at=past).due_at == past
 before = service.get(task.id)
 with pytest.raises(ValueError):
-    service.update(task.id, title='Descartar', due_at=datetime(2026, 7, 20))
+    service.update(task.id, title="Descartar", due_at=datetime(2026, 7, 20))
 assert service.get(task.id) == before
 ```
 
@@ -85,11 +85,11 @@ assert updated_task.due_at == deadline  # no teste de bloqueio
 - [ ] Em `test_due_at_lifecycle`, testar criação omitida, nula e com offset, troca, omissão e remoção, reordenação após remoção, conclusão e reabertura. Atualizar as respostas exatas de CRUD e reinício. No teste de passos, editar o prazo e confirmar que `409` não o altera. No teste de duas contas, usar tarefa com prazo e PATCH alheio com `due_at: null`.
 
 ```python
-assert created.json()['due_at'] == '2026-07-20T18:00:00Z'
-assert client.patch(path, json={'title': 'Reler'}).json()['due_at'] == '2026-07-20T18:00:00Z'
-assert client.patch(path, json={'due_at': None}).json()['due_at'] is None
-assert client.get(path).json()['due_at'] is None
-assert client.get('/tasks').json() == [still_dated, cleared]
+assert created.json()["due_at"] == "2026-07-20T18:00:00Z"
+assert client.patch(path, json={"title": "Reler"}).json()["due_at"] == "2026-07-20T18:00:00Z"
+assert client.patch(path, json={"due_at": None}).json()["due_at"] is None
+assert client.get(path).json()["due_at"] is None
+assert client.get("/tasks").json() == [still_dated, cleared]
 assert foreign_patch.status_code == 404
 assert anonymous_client.get(path_a, headers=headers_a).json() == task_a
 ```

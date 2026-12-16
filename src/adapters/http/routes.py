@@ -27,7 +27,11 @@ NOT_FOUND: dict[int | str, dict[str, str]] = {404: {"description": "Task not fou
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
 def create_task(payload: TaskCreate, service: Service, response: Response) -> Task:
-    task = service.create(title=payload.title, step_titles=[step.title for step in payload.steps])
+    task = service.create(
+        title=payload.title,
+        step_titles=[step.title for step in payload.steps],
+        due_at=payload.due_at,
+    )
     response.headers["Location"] = f"/tasks/{task.id}"
     return task
 
@@ -48,7 +52,12 @@ def get_task(task_id: UUID, service: Service) -> Task:
     responses={**NOT_FOUND, 409: {"description": "Task completion is controlled by its steps"}},
 )
 def update_task(task_id: UUID, payload: TaskUpdate, service: Service) -> Task:
-    return service.update(task_id, title=payload.title, completed=payload.completed)
+    return service.update(
+        task_id,
+        title=payload.title,
+        completed=payload.completed,
+        due_at=payload.due_at if "due_at" in payload.model_fields_set else ...,
+    )
 
 
 @router.patch(
