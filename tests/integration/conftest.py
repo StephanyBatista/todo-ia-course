@@ -54,7 +54,9 @@ def database_engine(database_url: str, alembic_config: Config) -> Iterator[Engin
 def clean_tables(database_engine: Engine) -> Iterator[None]:
     yield
     with database_engine.begin() as connection:
-        connection.exec_driver_sql("TRUNCATE TABLE task_steps, tasks, users")
+        connection.exec_driver_sql(
+            "TRUNCATE TABLE attachment_outbox, task_attachments, task_steps, tasks, users"
+        )
 
 
 @pytest.fixture

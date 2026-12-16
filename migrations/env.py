@@ -1,7 +1,12 @@
 from alembic import context
 
-# Import both repositories to register their ORM mappings with Base.
-from src.adapters.persistence import task_repository, user_repository  # noqa: F401
+# Import persistence adapters to register their ORM mappings with Base.
+from src.adapters.persistence import (  # noqa: F401
+    attachment_outbox,
+    attachment_repository,
+    task_repository,
+    user_repository,
+)
 from src.adapters.persistence.database import create_postgresql_engine, resolve_postgresql_url
 from src.adapters.persistence.models import Base
 
