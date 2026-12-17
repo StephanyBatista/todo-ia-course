@@ -84,6 +84,14 @@ O Ruff organiza imports e formata com largura de linha de 100 caracteres. Para a
 
 O workflow `build` (`.github/workflows/build.yml`) roda na abertura, reabertura e atualização de PRs. Os jobs `Lint & Format`, `Type Check` e `Tests & Coverage` executam essas verificações e a suíte completa com cobertura mínima de 95%. Para bloquear o merge em caso de falha, configure os três checks como obrigatórios nas regras da branch `main` no GitHub.
 
+## Revisão automática de PRs com OCR
+
+O workflow consultivo `Code Review` (`.github/workflows/code-review.yml`) usa a action oficial do Alibaba Open Code Review. Configure `OPENCODE_GO_API_KEY` em **Settings → Secrets and variables → Actions → Secrets** com uma chave de API do OpenCode Go. O modelo é `glm-5.3`; para trocar, edite `llm_model` diretamente no YAML e use o ID de um modelo de texto compatível com o endpoint OpenAI do Go. Não há variável `OCR_MODEL` no GitHub.
+
+Depois que o workflow estiver em `main`, ele roda na abertura, reabertura ou atualização de PRs internos para `main` (exceto Dependabot). O OCR comenta nas linhas do diff sempre que o GitHub permite ancorar o achado e mantém um resumo no PR. Não configure `OCR (consultivo)` como check obrigatório: o workflow não substitui os checks de `build` nem deve bloquear o merge.
+
+O diff e o contexto consultado pelo OCR são enviados ao OpenCode Go. O evento `pull_request_target` carrega o workflow da base confiável, e a action lê o diff sem executar código do PR. Não adicione checkout do head nem execute scripts do PR nesse workflow privilegiado.
+
 ## Comandos de teste
 
 ```bash
