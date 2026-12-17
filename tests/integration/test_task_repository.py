@@ -29,7 +29,7 @@ def test_repository_cannot_read_lock_update_or_delete_another_owners_task(
         assert other_repository.get(task.id) is None
         assert other_repository.get_for_update(task.id) is None
         assert other_repository.update(task.update_step(task.steps[0].id, completed=True)) is False
-        assert other_repository.delete(task.id) is False
+        assert other_repository.delete(task.id) is None
         assert owner_repository.get(task.id) == task
 
 

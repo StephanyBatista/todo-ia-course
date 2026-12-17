@@ -51,7 +51,7 @@ def test_alembic_upgrade_head_is_repeatable_for_empty_database(
     database_engine: Engine, alembic_config: Config
 ) -> None:
     head = ScriptDirectory.from_config(alembic_config).get_current_head()
-    assert head == "0003"
+    assert head == "0004"
     command.upgrade(alembic_config, "head")
     command.check(alembic_config)
 
@@ -107,7 +107,7 @@ def test_alembic_0003_requires_indexed_task_owner_referencing_users(
     migration_database: tuple[Engine, Config],
 ) -> None:
     engine, config = migration_database
-    command.upgrade(config, "head")
+    command.upgrade(config, "0003")
 
     inspector = inspect(engine)
     columns = {column["name"]: column for column in inspector.get_columns("tasks")}
@@ -148,9 +148,9 @@ def test_alembic_0003_refuses_upgrade_with_unowned_tasks(
 
     with pytest.raises(DBAPIError) as error:
         if offline:
-            apply_offline_migration(engine, config, "upgrade", "0002:head")
+            apply_offline_migration(engine, config, "upgrade", "0002:0003")
         else:
-            command.upgrade(config, "head")
+            command.upgrade(config, "0003")
     assert isinstance(error.value.orig, RaiseException)
 
     with engine.connect() as connection:
@@ -166,7 +166,7 @@ def test_alembic_0003_refuses_downgrade_with_data(
     migration_database: tuple[Engine, Config], with_task: bool, offline: bool
 ) -> None:
     engine, config = migration_database
-    command.upgrade(config, "head")
+    command.upgrade(config, "0003")
     owner_id = uuid4()
     with engine.begin() as connection:
         assert MigrationContext.configure(connection).get_current_revision() == "0003"
@@ -188,7 +188,7 @@ def test_alembic_0003_refuses_downgrade_with_data(
 
     with pytest.raises(DBAPIError) as error:
         if offline:
-            apply_offline_migration(engine, config, "downgrade", "head:0002")
+            apply_offline_migration(engine, config, "downgrade", "0003:0002")
         else:
             command.downgrade(config, "0002")
     assert isinstance(error.value.orig, RaiseException)
@@ -205,14 +205,14 @@ def test_alembic_0003_downgrades_empty_database_to_0002(
 ) -> None:
     engine, config = migration_database
     if offline:
-        apply_offline_migration(engine, config, "upgrade", "base:head")
+        apply_offline_migration(engine, config, "upgrade", "base:0003")
     else:
-        command.upgrade(config, "head")
+        command.upgrade(config, "0003")
     with engine.connect() as connection:
         assert MigrationContext.configure(connection).get_current_revision() == "0003"
 
     if offline:
-        apply_offline_migration(engine, config, "downgrade", "head:0002")
+        apply_offline_migration(engine, config, "downgrade", "0003:0002")
     else:
         command.downgrade(config, "0002")
 
@@ -221,3 +221,63 @@ def test_alembic_0003_downgrades_empty_database_to_0002(
         inspector = inspect(connection)
         assert not inspector.has_table("users")
         assert "owner_id" not in {column["name"] for column in inspector.get_columns("tasks")}
+
+
+@pytest.mark.parametrize("offline", [False, True], ids=["online", "offline"])
+def test_alembic_0004(migration_database: tuple[Engine, Config], offline: bool) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "0003")
+    if offline:
+        apply_offline_migration(engine, config, "upgrade", "0003:0004")
+    else:
+        command.upgrade(config, "0004")
+    command.check(config)
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0004"
+        assert inspect(connection).has_table("task_attachments")
+        assert inspect(connection).has_table("attachment_outbox")
+
+    if offline:
+        apply_offline_migration(engine, config, "downgrade", "0004:0003")
+    else:
+        command.downgrade(config, "0003")
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0003"
+        assert not inspect(connection).has_table("task_attachments")
+        assert not inspect(connection).has_table("attachment_outbox")
+    command.upgrade(config, "0004")
+
+
+@pytest.mark.parametrize("offline", [False, True], ids=["online", "offline"])
+@pytest.mark.parametrize("pending", [False, True], ids=["metadata", "pending"])
+def test_alembic_0004_refuses_downgrade_with_data(
+    migration_database: tuple[Engine, Config], offline: bool, pending: bool
+) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "0004")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO users (id, email, password_hash) "
+            "VALUES (gen_random_uuid(), 'pessoa@example.com', 'test-hash')"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO tasks (id, title, completed, owner_id) "
+            "SELECT gen_random_uuid(), 'Tarefa', false, id FROM users"
+        )
+        attachment_id = connection.exec_driver_sql(
+            "INSERT INTO task_attachments (id, task_id, name, size) "
+            "SELECT gen_random_uuid(), id, 'proof', 1 FROM tasks RETURNING id"
+        ).scalar_one()
+        if pending:
+            connection.exec_driver_sql("DELETE FROM tasks")
+
+    with pytest.raises(DBAPIError) as error:
+        if offline:
+            apply_offline_migration(engine, config, "downgrade", "0004:0003")
+        else:
+            command.downgrade(config, "0003")
+    assert isinstance(error.value.orig, RaiseException)
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0004"
+        table = "attachment_outbox" if pending else "task_attachments"
+        assert connection.exec_driver_sql(f"SELECT id FROM {table}").scalar_one() == attachment_id
