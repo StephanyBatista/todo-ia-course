@@ -17,6 +17,6 @@ No `POST /tasks`, omissão ou `null` significa sem prazo. No `PATCH /tasks/{task
 
 ## Implementação e validação
 
-Manter Python 3.14, FastAPI, SQLAlchemy 2 e PostgreSQL 17. A revisão Alembic `0004` adiciona `tasks.due_at` como `timestamptz` anulável, sem preencher tarefas antigas. O repositório ordena no SQL mantendo o filtro por dono. A distinção entre omissão e remoção deve sobreviver até a atualização da tarefa sob bloqueio. A representação interna dessa distinção e o validador ficam a cargo da implementação.
+Manter Python 3.14, FastAPI, SQLAlchemy 2 e PostgreSQL 17. A revisão Alembic `0005` (posterior à `0004` de anexos) adiciona `tasks.due_at` como `timestamptz` anulável, sem preencher tarefas antigas. O repositório ordena no SQL mantendo o filtro por dono. A distinção entre omissão e remoção deve sobreviver até a atualização da tarefa sob bloqueio. A representação interna dessa distinção e o validador ficam a cargo da implementação.
 
 Validar domínio e serviços em memória, contrato HTTP, migração, ordenação determinística e persistência no PostgreSQL descartável. Atualizar `AGENTS.md` e o contrato do revisor com os testes. Exigir Ruff, Pyright e suíte completa com cobertura mínima de 95%.

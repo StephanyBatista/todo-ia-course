@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
 from src.adapters.http.app import create_app
+from src.adapters.storage.s3 import S3ObjectStore
 
 
 def test_crud_endpoints(client: TestClient) -> None:
@@ -160,11 +161,12 @@ def test_task_and_step_titles_with_nul_survive_create_and_rename(client: TestCli
 def test_environment_can_configure_postgresql(
     database_url: str,
     jwt_secret: str,
+    object_store: S3ObjectStore,
     account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TODO_DATABASE_URL", database_url)
-    with TestClient(create_app(jwt_secret=jwt_secret)) as client:
+    with TestClient(create_app(jwt_secret=jwt_secret, object_store=object_store)) as client:
         _, headers = account_factory(client, "environment@example.com")
         client.headers.update(headers)
         response = client.post("/tasks", json={"title": "Ler"})
@@ -175,9 +177,12 @@ def test_environment_can_configure_postgresql(
 def test_changes_survive_app_restart(
     database_url: str,
     jwt_secret: str,
+    object_store: S3ObjectStore,
     account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
 ) -> None:
-    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+    with TestClient(
+        create_app(database_url, jwt_secret=jwt_secret, object_store=object_store)
+    ) as client:
         _, headers = account_factory(client, "restart@example.com")
         client.headers.update(headers)
         created = client.post("/tasks", json={"title": "Antes"})
@@ -188,7 +193,9 @@ def test_changes_survive_app_restart(
         )
         assert updated.status_code == 200
 
-    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+    with TestClient(
+        create_app(database_url, jwt_secret=jwt_secret, object_store=object_store)
+    ) as client:
         response = client.get(path, headers=headers)
         assert response.status_code == 200
         assert response.json() == {
@@ -203,9 +210,12 @@ def test_changes_survive_app_restart(
 def test_step_completion_and_reopening_are_persisted(
     database_url: str,
     jwt_secret: str,
+    object_store: S3ObjectStore,
     account_factory: Callable[[TestClient, str], tuple[UUID, dict[str, str]]],
 ) -> None:
-    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+    with TestClient(
+        create_app(database_url, jwt_secret=jwt_secret, object_store=object_store)
+    ) as client:
         _, headers = account_factory(client, "steps@example.com")
         client.headers.update(headers)
         created = client.post(
@@ -233,7 +243,9 @@ def test_step_completion_and_reopening_are_persisted(
         first["completed"] = task["completed"] = True
         assert finished.json() == task
 
-    with TestClient(create_app(database_url, jwt_secret=jwt_secret)) as client:
+    with TestClient(
+        create_app(database_url, jwt_secret=jwt_secret, object_store=object_store)
+    ) as client:
         client.headers.update(headers)
         assert client.get(path).json() == task
         reopened = client.patch(second_path, json={"completed": False})

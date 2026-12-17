@@ -66,6 +66,26 @@ class ProtectedTaskRoute(APIRoute):
             request.state.user_id = user_id
             try:
                 return await handle_request(request)
+            except StarletteHTTPException as error:
+                # FastAPI wraps an invalid JSON encoding in an HTTP 400.
+                if error.status_code == status.HTTP_400_BAD_REQUEST and isinstance(
+                    error.__cause__, UnicodeDecodeError
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=error.detail
+                    ) from None
+                raise
+
+        return handle_protected_task
+
+
+class TaskRoute(ProtectedTaskRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle_request = super().get_route_handler()
+
+        async def handle_task(request: Request) -> Response:
+            try:
+                return await handle_request(request)
             except RequestValidationError as error:
                 # Even validation locations can include user input (extra JSON keys).
                 details = [
@@ -84,17 +104,8 @@ class ProtectedTaskRoute(APIRoute):
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=details
                 ) from None
-            except StarletteHTTPException as error:
-                # FastAPI wraps an invalid JSON encoding in an HTTP 400.
-                if error.status_code == status.HTTP_400_BAD_REQUEST and isinstance(
-                    error.__cause__, UnicodeDecodeError
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=error.detail
-                    ) from None
-                raise
 
-        return handle_protected_task
+        return handle_task
 
 
 def get_current_user_id(request: Request) -> UUID:

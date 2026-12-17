@@ -11,6 +11,7 @@ from sqlalchemy import (
     delete,
     literal,
     select,
+    text,
     update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -91,12 +92,15 @@ class SqlAlchemyTaskRepository:
         )
         return row.to_entity() if row is not None else None
 
-    def get_for_update(self, task_id: UUID) -> Task | None:
-        locked_id = self.session.scalar(
+    def _lock_owned_task(self, task_id: UUID) -> UUID | None:
+        return self.session.scalar(
             select(TaskRow.id)
             .where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
             .with_for_update(of=TaskRow)
         )
+
+    def get_for_update(self, task_id: UUID) -> Task | None:
+        locked_id = self._lock_owned_task(task_id)
         if locked_id is None:
             return None
 
@@ -150,12 +154,20 @@ class SqlAlchemyTaskRepository:
         self.session.commit()
         return True
 
-    def delete(self, task_id: UUID) -> bool:
-        result = cast(
-            CursorResult,
-            self.session.execute(
-                delete(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
-            ),
+    def delete(self, task_id: UUID) -> tuple[UUID, ...] | None:
+        if self._lock_owned_task(task_id) is None:
+            return None
+
+        # The task lock excludes publishers. Lock its attachments against individual deletes
+        # in a fresh READ COMMITTED snapshot before the cascade removes them.
+        attachment_ids = tuple(
+            self.session.scalars(
+                text("SELECT id FROM task_attachments WHERE task_id = :task_id FOR UPDATE"),
+                {"task_id": task_id},
+            )
+        )
+        self.session.execute(
+            delete(TaskRow).where(TaskRow.id == task_id, TaskRow.owner_id == self.owner_id)
         )
         self.session.commit()
-        return result.rowcount == 1
+        return attachment_ids

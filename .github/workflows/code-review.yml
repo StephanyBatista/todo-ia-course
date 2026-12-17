@@ -1,0 +1,58 @@
+name: Code Review
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: ocr-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: OCR (consultivo)
+    # O workflow vem da base confiável. A action analisa o diff via Git;
+    # não faça checkout nem execute código do head com estas permissões.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Verificar secret do OpenCode Go
+        env:
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+        run: |
+          if [[ -z "$OPENCODE_GO_API_KEY" ]]; then
+            echo '::error::Configure a secret OPENCODE_GO_API_KEY no repositório.'
+            exit 1
+          fi
+
+      - name: Revisar diff e comentar no PR
+        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        with:
+          ocr_version: '1.14.14'
+          llm_url: https://opencode.ai/inference/go/openai/v1
+          llm_auth_token: ${{ secrets.OPENCODE_GO_API_KEY }}
+          llm_model: glm-5.3
+          llm_use_anthropic: 'false'
+          llm_protocol: openai
+          llm_extra_headers: 'x-opencode-session={ocr_session_key}'
+          llm_extra_body: '{}'
+          language: Brazilian Portuguese
+          effort: medium
+          incremental: 'true'
+          incremental_overlap_mode: inclusive_iou
+          sticky_summary: 'true'
+          upload_artifacts: 'false'
+          background: >-
+            API de tarefas privadas em Python 3.14, FastAPI, PostgreSQL e SQLAlchemy 2.
+            Priorize isolamento entre contas, autorização de tarefas e anexos,
+            consistência transacional e da outbox, separação entre domínio, serviços
+            e adaptadores, e cobertura de regressões. Cite o impacto de cada achado.

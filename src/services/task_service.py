@@ -60,6 +60,8 @@ class TaskService:
             raise TaskNotFoundError(task.id)
         return task
 
-    def delete(self, task_id: UUID) -> None:
-        if not self.repository.delete(task_id):
+    def delete(self, task_id: UUID) -> tuple[UUID, ...]:
+        attachment_ids = self.repository.delete(task_id)
+        if attachment_ids is None:
             raise TaskNotFoundError(task_id)
+        return attachment_ids

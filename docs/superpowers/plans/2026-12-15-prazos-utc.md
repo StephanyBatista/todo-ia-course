@@ -56,11 +56,11 @@ assert service.get(task.id) == before
 
 ### Task 2: Migration, persistência e ordenação
 
-**Files:** criar `migrations/versions/0004_add_task_due_at.py`; alterar `src/adapters/persistence/task_repository.py`, `tests/integration/test_migrations.py`, `tests/integration/test_task_repository.py`.
+**Files:** criar `migrations/versions/0005_add_task_due_at.py`; alterar `src/adapters/persistence/task_repository.py`, `tests/integration/test_migrations.py`, `tests/integration/test_task_repository.py`.
 
 **Interfaces:** Consumir `Task.due_at`. Mapear `TaskRow.due_at: Mapped[datetime | None]`; manter `SqlAlchemyTaskRepository.list_all() -> list[Task]`.
 
-- [ ] Em `test_alembic_0004_preserves_existing_tasks`, inserir conta e tarefa na `0003`, migrar para `0004`, verificar `assert row.due_at is None` e `assert row.owner_id == owner_id`. Voltar a `0003`, verificar `assert 'due_at' not in {c['name'] for c in inspect(engine).get_columns('tasks')}` e que a tarefa continua lá. Esperar `assert head == '0004'` no teste de head; fixar os testes específicos da `0003` nessa revisão, inclusive intervalos offline, sem remover verificações de rollback.
+- [ ] Em `test_alembic_0005_preserves_existing_tasks_and_attachments`, inserir conta, tarefa e metadados de anexo na `0004`, migrar para `0005` e verificar que a tarefa continua sem prazo e com o dono original. Voltar a `0004` e verificar que só a coluna desaparece. Esperar `assert head == '0005'` no teste de head; fixar os testes específicos das revisões anteriores, inclusive intervalos offline, sem remover verificações de rollback.
 - [ ] Adicionar `test_repository_orders_tasks_by_completion_deadline_and_id` com UUIDs fixos em ordem inversa, dois prazos equivalentes (`2026-07-20T15:00:00-03:00` e `2026-07-20T18:00:00Z`), um posterior e nulos nos dois grupos. Estender o teste de bloqueio: a primeira sessão também define `due_at=deadline`; a segunda conclui um passo.
 
 ```python
@@ -73,7 +73,7 @@ assert updated_task.due_at == deadline  # no teste de bloqueio
 - [ ] Rodar `uv run --locked pytest tests/integration/test_{migrations,task_repository}.py`; confirmar falha por revisão ausente ou prazo não persistido.
 - [ ] Adicionar `sa.Column('due_at', sa.DateTime(timezone=True), nullable=True)` em `upgrade() -> None`, remover só essa coluna em `downgrade() -> None` (a volta descarta prazos). Usar o mesmo tipo no ORM, mapear `add`, `update` e `to_entity`. Ordenar por `TaskRow.completed`, `TaskRow.due_at.asc().nulls_last()`, `TaskRow.id` depois do filtro por dono.
 - [ ] Repetir os testes da etapa, incluindo `command.check`; esperar sucesso.
-- [ ] Commit: `git add -- migrations/versions/0004_add_task_due_at.py && git commit -m 'feat: persist and order private tasks by deadline' -- migrations/versions/0004_add_task_due_at.py src/adapters/persistence/task_repository.py tests/integration/test_{migrations,task_repository}.py`.
+- [ ] Commit: `git add -- migrations/versions/0005_add_task_due_at.py && git commit -m 'feat: persist and order private tasks by deadline' -- migrations/versions/0005_add_task_due_at.py src/adapters/persistence/task_repository.py tests/integration/test_{migrations,task_repository}.py`.
 
 ### Task 3: Contrato HTTP, documentação e validação final
 

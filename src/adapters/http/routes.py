@@ -1,17 +1,18 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
+from src.adapters.http.attachment_cleanup import try_cleanup
 from src.adapters.http.dependencies import get_session
 from src.adapters.http.schemas import StepUpdate, TaskCreate, TaskResponse, TaskUpdate
-from src.adapters.http.task_auth import ProtectedTaskRoute, get_current_user_id
+from src.adapters.http.task_auth import TaskRoute, get_current_user_id
 from src.adapters.persistence.task_repository import SqlAlchemyTaskRepository
 from src.domain.task import Task
 from src.services.task_service import TaskService
 
-router = APIRouter(prefix="/tasks", tags=["tasks"], route_class=ProtectedTaskRoute)
+router = APIRouter(prefix="/tasks", tags=["tasks"], route_class=TaskRoute)
 
 
 def get_task_service(
@@ -70,6 +71,7 @@ def update_step(task_id: UUID, step_id: UUID, payload: StepUpdate, service: Serv
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_FOUND)
-def delete_task(task_id: UUID, service: Service) -> Response:
-    service.delete(task_id)
+def delete_task(task_id: UUID, service: Service, request: Request) -> Response:
+    attachment_ids = service.delete(task_id)
+    try_cleanup(request.app.state.attachment_outbox, task_id, attachment_ids)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
