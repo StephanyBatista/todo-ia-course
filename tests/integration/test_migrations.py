@@ -51,7 +51,7 @@ def test_alembic_upgrade_head_is_repeatable_for_empty_database(
     database_engine: Engine, alembic_config: Config
 ) -> None:
     head = ScriptDirectory.from_config(alembic_config).get_current_head()
-    assert head == "0004"
+    assert head == "0005"
     command.upgrade(alembic_config, "head")
     command.check(alembic_config)
 
@@ -223,6 +223,48 @@ def test_alembic_0003_downgrades_empty_database_to_0002(
         assert "owner_id" not in {column["name"] for column in inspector.get_columns("tasks")}
 
 
+def test_alembic_0005_preserves_existing_tasks_and_attachments(
+    migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = migration_database
+    command.upgrade(config, "0004")
+    owner_id, task_id, attachment_id = uuid4(), uuid4(), uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO users VALUES (:id, 'pessoa@example.com', 'test-hash')"),
+            {"id": owner_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO tasks (id, title, completed, owner_id) VALUES (:id, :title, false, :owner)"
+            ),
+            {"id": task_id, "title": b"Tarefa antiga", "owner": owner_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO task_attachments (id, task_id, name, size) "
+                "VALUES (:id, :task_id, 'proof', 1)"
+            ),
+            {"id": attachment_id, "task_id": task_id},
+        )
+
+    command.upgrade(config, "0005")
+    with engine.begin() as connection:
+        row = connection.exec_driver_sql("SELECT id, title, owner_id, due_at FROM tasks").one()
+        assert tuple(row) == (task_id, b"Tarefa antiga", owner_id, None)
+        connection.exec_driver_sql("UPDATE tasks SET due_at = '2026-07-20T18:00:00Z'")
+
+    command.downgrade(config, "0004")
+    with engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0004"
+        assert "due_at" not in {c["name"] for c in inspect(connection).get_columns("tasks")}
+        row = connection.exec_driver_sql("SELECT id, title, owner_id FROM tasks").one()
+        assert tuple(row) == (task_id, b"Tarefa antiga", owner_id)
+        assert connection.exec_driver_sql("SELECT id FROM task_attachments").scalar_one() == (
+            attachment_id
+        )
+
+
 @pytest.mark.parametrize("offline", [False, True], ids=["online", "offline"])
 def test_alembic_0004(migration_database: tuple[Engine, Config], offline: bool) -> None:
     engine, config = migration_database
@@ -231,7 +273,6 @@ def test_alembic_0004(migration_database: tuple[Engine, Config], offline: bool) 
         apply_offline_migration(engine, config, "upgrade", "0003:0004")
     else:
         command.upgrade(config, "0004")
-    command.check(config)
     with engine.connect() as connection:
         assert MigrationContext.configure(connection).get_current_revision() == "0004"
         assert inspect(connection).has_table("task_attachments")

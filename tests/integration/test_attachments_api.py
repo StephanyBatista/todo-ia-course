@@ -207,14 +207,16 @@ def test_ambiguous_content_type_does_not_publish(
 
 def test_validation_before_lookup_without_echo(client: TestClient) -> None:
     path = f"/tasks/{uuid4()}/attachments"
+    invalid_upload = client.post(path, json={"private": True})
+    assert invalid_upload.status_code == 422 and "private" not in invalid_upload.text
     for response in [
-        client.post(path, json={"private": True}),
         client.post(path, files={"files": ("../private", b"private")}),
         client.post(path, headers={"Content-Type": "multipart/form-data"}, content=b"private"),
         client.get(path + "/private"),
         client.get("/tasks/private/attachments"),
     ]:
         assert response.status_code == 422 and "private" not in response.text
+        assert response.json() == invalid_upload.json()
 
 
 def test_multipart_limits(client: TestClient, path: str, s3_client: Any, bucket_name: str) -> None:

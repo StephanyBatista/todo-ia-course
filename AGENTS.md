@@ -31,6 +31,12 @@ Mantenha `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` de acordo com `TOD
 
 A documentação interativa e o esquema OpenAPI não são publicados pela API (`/docs`, `/redoc` e `/openapi.json` desabilitados).
 
+### Prazos das tarefas
+
+- `POST /tasks` aceita `due_at` opcional com data e hora ISO 8601 e `Z` ou offset explícito. Por exemplo, `2026-07-20T15:00:00-03:00` é devolvido como `2026-07-20T18:00:00Z`. Omitir ou enviar `null` cria uma tarefa sem prazo. Prazos no passado são permitidos. Data sem hora, horário sem fuso e timestamp numérico retornam `422`; erros de validação de tarefas não repetem dados recebidos.
+- No `PATCH /tasks/{task_id}`, omita `due_at` para manter o prazo, envie `null` para removê-lo ou envie um novo instante para substituí-lo. Tarefas com passos também podem ter o prazo editado, mas enviar `completed` nelas continua retornando `409` sem salvar nenhuma alteração. Concluir ou reabrir uma tarefa mantém seu prazo.
+- Toda resposta de tarefa inclui `due_at` em UTC ou `null`. `GET /tasks` lista pendentes antes das concluídas. Dentro de cada grupo, lista por prazo crescente, com tarefas sem prazo ao final e UUID crescente como desempate. Essa ordem substitui a ordenação anterior, que usava apenas o UUID. A API não calcula status: para mostrar uma pendência atrasada, compare seu prazo ao instante atual; para mostrar o que vence hoje, compare as datas no fuso escolhido pelo usuário.
+
 ## Anexos privados
 
 Somente o dono da tarefa pode operar em `/tasks/{task_id}/attachments`. Exemplo com um token e o UUID de uma tarefa existente, em um terminal privado:
@@ -61,6 +67,8 @@ A revisão `0003` exige um dono para cada tarefa. O upgrade a partir de `0002` r
 A revisão `0004` cria `task_attachments` (somente metadados), `attachment_outbox` e um trigger que registra a remoção no mesmo commit, inclusive em cascata. O downgrade para `0003` exige as duas tabelas vazias. Não apague a fila manualmente. Antes do envio, uma reserva por objeto permite compensar lotes interrompidos a partir de cinco minutos. A publicação remove as reservas no mesmo commit dos metadados.
 
 A API tenta limpar os objetos logo após o DELETE. Enquanto estiver em execução, processa também até dez intenções vencidas por rodada, com espera inicial e intervalo de 30 segundos. Uma falha no armazenamento reagenda a exclusão para 30 segundos depois. Para recuperar, restabeleça banco, acesso ao bucket e permissões; inicie a API sobre o mesmo banco e bucket. Ela retoma a fila sem precisar de nova requisição. Acompanhe as pendências com `SELECT count(*), min(due_at) FROM attachment_outbox;`.
+
+A revisão `0005` adiciona `tasks.due_at` como `timestamptz` anulável. Tarefas existentes ficam sem prazo. O downgrade para `0004` elimina os prazos armazenados e preserva tarefas, passos, contas e os dados dos anexos.
 
 ## Observabilidade com Sentry
 
