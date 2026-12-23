@@ -125,7 +125,9 @@ def test_accounts_can_only_create_read_update_and_delete_their_own_tasks(
     owner_a, headers_a = account_factory(anonymous_client, "owner-a@example.com")
     owner_b, headers_b = account_factory(anonymous_client, "owner-b@example.com")
     created_a = anonymous_client.post(
-        "/tasks", json={"title": "Ler", "steps": [{"title": "Escolher"}]}, headers=headers_a
+        "/tasks",
+        json={"title": "Ler", "steps": [{"title": "Escolher"}], "due_at": "2026-07-20T18:00:00Z"},
+        headers=headers_a,
     )
     assert created_a.status_code == 201
     empty_b = anonymous_client.get("/tasks", headers=headers_b)
@@ -147,7 +149,7 @@ def test_accounts_can_only_create_read_update_and_delete_their_own_tasks(
     missing_id = str(uuid4())
     for method, suffix, payload in [
         ("GET", "", None),
-        ("PATCH", "", {"title": "Alteração alheia"}),
+        ("PATCH", "", {"title": "Alteração alheia", "due_at": None}),
         ("DELETE", "", None),
         ("PATCH", step_suffix, {"completed": True}),
     ]:

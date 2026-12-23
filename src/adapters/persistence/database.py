@@ -25,4 +25,11 @@ def resolve_postgresql_url(database_url: str | URL | None = None) -> URL:
 
 
 def create_postgresql_engine(database_url: str | URL | None = None) -> Engine:
-    return create_engine(resolve_postgresql_url(database_url), isolation_level="READ COMMITTED")
+    url = resolve_postgresql_url(database_url)
+    options = url.normalized_query.get("options", (os.getenv("PGOPTIONS", ""),))[-1]
+    # psycopg's text loader needs ISO timestamps in Python's representable range.
+    return create_engine(
+        url,
+        isolation_level="READ COMMITTED",
+        connect_args={"options": f"{options} -c DateStyle=ISO,YMD -c TimeZone=UTC"},
+    )

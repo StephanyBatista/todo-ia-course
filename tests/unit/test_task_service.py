@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -80,6 +81,47 @@ def test_create_does_not_save_a_task_with_an_invalid_step(service: TaskService) 
         service.create(title="Ler", step_titles=["Escolher", "  "])
 
     assert service.list_all() == []
+
+
+def test_service_updates_due_at(service: TaskService) -> None:
+    past = datetime.fromisoformat("2001-07-20T23:30:00-03:00")
+    future = datetime.fromisoformat("2099-07-20T18:00:00Z")
+    task = service.create(title="Ler", due_at=past)
+
+    assert service.get(task.id).due_at == past
+    assert service.update(task.id, title="Reler").due_at == past
+    assert service.update(task.id, completed=True).due_at == past
+    assert service.update(task.id, completed=False).due_at == past
+    assert service.update(task.id, due_at=future).due_at == future
+    assert service.update(task.id, due_at=None).due_at is None
+    assert service.get(task.id).due_at is None
+    assert service.update(task.id, due_at=past).due_at == past
+
+
+def test_invalid_deadline_is_atomic(service: TaskService) -> None:
+    naive = datetime(2026, 7, 20)
+    with pytest.raises(ValueError):
+        service.create(title="Não salvar", due_at=naive)
+    assert service.list_all() == []
+
+    task = service.create(title="Ler", due_at=datetime.fromisoformat("2026-07-20T18:00:00Z"))
+    with pytest.raises(ValueError):
+        service.update(task.id, title="Não salvar", due_at=naive)
+    assert service.get(task.id) == task
+
+
+def test_deadline_survives_step_completion_and_reopening(service: TaskService) -> None:
+    deadline = datetime.fromisoformat("2026-07-20T18:00:00Z")
+    task = service.create(title="Ler", step_titles=["Escolher"])
+    scheduled = service.update(task.id, due_at=deadline)
+    with pytest.raises(TaskCompletionControlledByStepsError):
+        service.update(task.id, due_at=None, completed=True)
+    assert service.get(task.id) == scheduled
+
+    finished = service.update_step(task.id, task.steps[0].id, completed=True)
+    assert finished.completed and finished.due_at == deadline
+    reopened = service.update_step(task.id, task.steps[0].id, completed=False)
+    assert not reopened.completed and reopened.due_at == deadline
 
 
 def test_get_returns_the_requested_task(service: TaskService) -> None:

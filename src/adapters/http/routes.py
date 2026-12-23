@@ -7,12 +7,12 @@ from sqlalchemy.orm import Session
 from src.adapters.http.attachment_cleanup import try_cleanup
 from src.adapters.http.dependencies import get_session
 from src.adapters.http.schemas import StepUpdate, TaskCreate, TaskResponse, TaskUpdate
-from src.adapters.http.task_auth import ProtectedTaskRoute, get_current_user_id
+from src.adapters.http.task_auth import TaskRoute, get_current_user_id
 from src.adapters.persistence.task_repository import SqlAlchemyTaskRepository
 from src.domain.task import Task
 from src.services.task_service import TaskService
 
-router = APIRouter(prefix="/tasks", tags=["tasks"], route_class=ProtectedTaskRoute)
+router = APIRouter(prefix="/tasks", tags=["tasks"], route_class=TaskRoute)
 
 
 def get_task_service(
@@ -28,7 +28,11 @@ NOT_FOUND: dict[int | str, dict[str, str]] = {404: {"description": "Task not fou
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
 def create_task(payload: TaskCreate, service: Service, response: Response) -> Task:
-    task = service.create(title=payload.title, step_titles=[step.title for step in payload.steps])
+    task = service.create(
+        title=payload.title,
+        step_titles=[step.title for step in payload.steps],
+        due_at=payload.due_at,
+    )
     response.headers["Location"] = f"/tasks/{task.id}"
     return task
 
@@ -49,7 +53,12 @@ def get_task(task_id: UUID, service: Service) -> Task:
     responses={**NOT_FOUND, 409: {"description": "Task completion is controlled by its steps"}},
 )
 def update_task(task_id: UUID, payload: TaskUpdate, service: Service) -> Task:
-    return service.update(task_id, title=payload.title, completed=payload.completed)
+    return service.update(
+        task_id,
+        title=payload.title,
+        completed=payload.completed,
+        due_at=payload.due_at if "due_at" in payload.model_fields_set else ...,
+    )
 
 
 @router.patch(
